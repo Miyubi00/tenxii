@@ -109,6 +109,9 @@ create table if not exists public.messages (
   created_at      timestamptz not null default now(),
   read_at         timestamptz
 );
+alter table public.messages drop constraint if exists messages_body_check;
+alter table public.messages add constraint messages_body_check
+  check (char_length(body) between 1 and 1000);
 create index if not exists messages_conv_idx on public.messages(conversation_id, id);
 create index if not exists messages_author_idx on public.messages(author_id, created_at);
 create index if not exists messages_unread_idx on public.messages(conversation_id) where read_at is null;
