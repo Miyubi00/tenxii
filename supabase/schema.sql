@@ -105,7 +105,7 @@ create table if not exists public.messages (
   id              bigint generated always as identity primary key,
   conversation_id uuid not null references public.conversations(id) on delete cascade,
   author_id       uuid not null references public.students(id) on delete cascade,
-  body            text not null check (char_length(body) between 1 and 500),
+  body            text not null check (char_length(body) between 1 and 1000),
   created_at      timestamptz not null default now(),
   read_at         timestamptz
 );
@@ -407,7 +407,7 @@ declare
   v_alias text;
   n int;
 begin
-  if char_length(v_body) = 0 or char_length(v_body) > 500 then
+  if char_length(v_body) = 0 or char_length(v_body) > 1000 then
     raise exception 'PESAN_TIDAK_VALID';
   end if;
   if p_recipient = me then raise exception 'TIDAK_BISA_KE_DIRI_SENDIRI'; end if;
@@ -455,7 +455,7 @@ declare
   c conversations%rowtype;
   v_body text := trim(coalesce(p_body, ''));
 begin
-  if char_length(v_body) = 0 or char_length(v_body) > 500 then
+  if char_length(v_body) = 0 or char_length(v_body) > 1000 then
     raise exception 'PESAN_TIDAK_VALID';
   end if;
 

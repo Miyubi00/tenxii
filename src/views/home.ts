@@ -242,9 +242,9 @@ async function viewPick(body: HTMLElement): Promise<void> {
 }
 
 function openCompose(s: Student): void {
-  const ta = h("textarea", { class: "textarea", maxlength: 500, placeholder: "Tulis pesan…", "aria-label": "Isi pesan" });
-  const cnt = h("div", { class: "count" }, "0/500");
-  ta.addEventListener("input", () => (cnt.textContent = ta.value.length + "/500"));
+  const ta = h("textarea", { class: "textarea", maxlength: 1000, placeholder: "Tulis pesan…", "aria-label": "Isi pesan" });
+  const cnt = h("div", { class: "count" }, "0/1000");
+  ta.addEventListener("input", () => (cnt.textContent = ta.value.length + "/1000"));
 
   const close = (): void => sheet.remove();
   const send = btn("Kirim", { cls: "pink grow", icon: "send" });

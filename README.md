@@ -59,7 +59,7 @@ Folder `dist/` sudah ikut di zip. Kalau tidak mau memasang Node.js, cukup isi `d
 - Reset QR: token acak 128-bit, sekali pakai, hanya hash-nya disimpan di database. Berlaku 3 menit untuk di-scan. Setelah di-scan, hanya perangkat yang men-scan yang bisa melanjutkan (scan kedua dari perangkat lain ditolak) dan ada waktu 5 menit untuk mengetik password baru. Tautan memakai bagian `#` sehingga tidak ikut terkirim ke server hosting.
 - Password lama tidak berubah sampai siswa benar-benar menyimpan password baru. Setelah reset, semua sesi lama siswa itu otomatis keluar.
 - Database terkunci (RLS). Browser hanya bisa memanggil fungsi yang tidak pernah mengembalikan identitas pengirim ke penerima.
-- Batas 15 pesan per menit per siswa, maksimal 500 karakter per pesan, tombol **Laporkan** di tiap pesan masuk.
+- Batas 15 pesan per menit per siswa, maksimal 1000 karakter per pesan, tombol **Laporkan** di tiap pesan masuk.
 
 ### Soal anonimitas (jujur ya)
 Anonim di antara siswa, bukan terhadap pemilik project. Database menyimpan siapa mengirim ke siapa, jadi siapa pun yang punya akses dashboard Supabase (yaitu kamu) secara teknis bisa melihatnya lewat Table Editor. Sebaiknya jangan dibuka demi kepercayaan teman sekelas. Panel admin di website hanya menampilkan pesan yang dilaporkan beserta nama penulis dan penerimanya, agar bisa ditindak.

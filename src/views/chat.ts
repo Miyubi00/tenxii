@@ -31,7 +31,7 @@ export async function viewChat(convId: string): Promise<void> {
   );
   const top = h("div", { class: "topbar" }, back, h("div", { class: "who" }, whoAv, h("div", { class: "who-t" }, whoName, whoSub)));
 
-  const ta = h("textarea", { rows: 1, maxlength: 500, placeholder: "Tulis balasan…", "aria-label": "Tulis pesan" });
+  const ta = h("textarea", { rows: 1, maxlength: 1000, placeholder: "Tulis balasan…", "aria-label": "Tulis pesan" });
   const send = h("button", { class: "btn pink send", type: "submit", "aria-label": "Kirim pesan" }, icon("send"));
   const composer = h(
     "form",
