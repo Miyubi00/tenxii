@@ -1,0 +1,10 @@
+# Netlify / Cloudflare Pages: aset ber-hash di-cache 1 tahun, halaman & config selalu segar.
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+/index.html
+  Cache-Control: no-cache
+/config.js
+  Cache-Control: no-cache
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer

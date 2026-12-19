@@ -1,0 +1,98 @@
+# Surat Kaleng: pesan anonim 2 arah untuk satu kelas
+
+Website ringan (TypeScript + Vite, tanpa framework) dengan Supabase sebagai backend. Gratis: Supabase free plan + hosting statis (Netlify / Cloudflare Pages / Vercel / GitHub Pages).
+
+## Alur pemakaian
+1. **Admin** menempel daftar nama siswa. Sistem membuat **username + password awal** otomatis.
+2. **Siswa** login memakai itu. Satu akun hanya bisa login di **satu perangkat**; kalau akun masih aktif di perangkat lain, login ditolak dengan peringatan agar siswa minta admin reset password lewat QR. Saat **pertama kali masuk, wajib membuat password baru** dulu, baru masuk halaman utama.
+3. Siswa A mengirim pesan ke B. B melihat pengirim sebagai julukan acak (mis. "Panda Rahasia"). B bisa membalas, A menerima balasannya, dan tidak ada yang tahu identitas lawan bicaranya.
+4. **Lupa password?** Siswa minta admin. Admin cari nama siswa, tekan **Reset**, muncul **QR**. Siswa scan QR itu dengan kamera HP **dalam 3 menit**, lalu membuat password baru sendiri. Admin tidak pernah tahu password siswa.
+5. **Pertama kali buka?** Muncul tur singkat yang bisa dilewati: cara masuk, reset lewat QR, aturan satu akun satu perangkat, lalu panduan singkat halaman Pesan/Kirim Baru atau panel admin. Tur hanya muncul sekali per browser.
+
+## Setup (±10 menit)
+
+### 1. Supabase
+1. Daftar di https://supabase.com, **New project** (region Singapore), tunggu selesai.
+2. **SQL Editor > New query**, tempel seluruh isi `supabase/schema.sql`, klik **Run**.
+3. **Project baru**: query baru, jalankan (ganti password, minimal 8 karakter):
+   ```sql
+   select public.bootstrap_admin('PASSWORD-ADMIN-KAMU');
+   ```
+4. **Project Settings > API**: salin **Project URL** dan key **anon / publishable**.
+
+### Sudah pernah memakai versi sebelumnya (login dengan PIN)?
+Cukup jalankan `supabase/schema.sql` yang baru di SQL Editor. Skemanya otomatis meng-upgrade: data siswa dan pesan tetap aman, password admin tetap, dan siswa lama diminta mengganti password saat login berikutnya (PIN lama dipakai sebagai password awal). Sesi ganda dari versi lama dirapikan menjadi satu sesi terbaru per siswa. Aman dijalankan berulang kali.
+
+### 2. Isi config
+Edit `public/config.js` (atau `dist/config.js` kalau sudah build):
+```js
+SUPABASE_URL: "https://abcdxyz.supabase.co",
+SUPABASE_KEY: "eyJ... atau sb_publishable_...",
+CLASS_NAME: "XII IPA 2"
+```
+Jangan pernah memakai key `service_role`.
+
+### 3. Build (Node.js 18+)
+```
+npm install
+npm run dev      # mode pengembangan
+npm run build    # cek tipe TypeScript + hasilkan folder dist/
+```
+Folder `dist/` sudah ikut di zip. Kalau tidak mau memasang Node.js, cukup isi `dist/config.js` lalu deploy `dist/` apa adanya.
+
+### 4. Deploy gratis
+- **Netlify**: https://app.netlify.com/drop, seret folder `dist`.
+- Alternatif: Cloudflare Pages / Vercel (build `npm run build`, output `dist`) atau GitHub Pages.
+- File `dist/_headers` otomatis dipakai Netlify dan Cloudflare untuk cache aset.
+
+### 5. Pakai
+1. Buka website **lewat alamat aslinya** (bukan localhost), login `admin`.
+2. **Tambah siswa**: tempel nama (satu per baris), klik **Buat akun**. Salin atau unduh CSV daftar username + password awal, lalu bagikan ke siswa. Password awal hanya tampil sekali.
+3. **Reset password siswa**: cari namanya di daftar, klik **Reset**, tunjukkan QR ke siswa. Layar admin menampilkan status: menunggu scan, sudah di-scan, selesai.
+
+> QR berisi alamat website tempat admin membuka panel. Kalau admin membuka dari `localhost`, QR akan mengarah ke localhost dan tidak bisa dibuka HP siswa.
+
+## Keamanan
+- Password disimpan sebagai hash bcrypt. Admin tidak bisa melihatnya.
+- Login dibatasi 8 kali salah per 10 menit per username.
+- Satu akun hanya bisa login di satu perangkat. Kalau sesi masih aktif, login dari perangkat lain ditolak dan perangkat itu diberi peringatan untuk minta admin reset password (QR) agar sesi lama terputus.
+- Reset QR: token acak 128-bit, sekali pakai, hanya hash-nya disimpan di database. Berlaku 3 menit untuk di-scan. Setelah di-scan, hanya perangkat yang men-scan yang bisa melanjutkan (scan kedua dari perangkat lain ditolak) dan ada waktu 5 menit untuk mengetik password baru. Tautan memakai bagian `#` sehingga tidak ikut terkirim ke server hosting.
+- Password lama tidak berubah sampai siswa benar-benar menyimpan password baru. Setelah reset, semua sesi lama siswa itu otomatis keluar.
+- Database terkunci (RLS). Browser hanya bisa memanggil fungsi yang tidak pernah mengembalikan identitas pengirim ke penerima.
+- Batas 15 pesan per menit per siswa, maksimal 500 karakter per pesan, tombol **Laporkan** di tiap pesan masuk.
+
+### Soal anonimitas (jujur ya)
+Anonim di antara siswa, bukan terhadap pemilik project. Database menyimpan siapa mengirim ke siapa, jadi siapa pun yang punya akses dashboard Supabase (yaitu kamu) secara teknis bisa melihatnya lewat Table Editor. Sebaiknya jangan dibuka demi kepercayaan teman sekelas. Panel admin di website hanya menampilkan pesan yang dilaporkan beserta nama penulis dan penerimanya, agar bisa ditindak.
+
+## Ringan dan kuat untuk 35-40 siswa
+- **Halaman pertama ±15 KB** (gzip). Tanpa font eksternal, tanpa animasi berat. Library QR (±4 KB) hanya diunduh di panel admin.
+- **Polling adaptif**: tab tersembunyi tidak mengirim request sama sekali. Jeda memanjang saat sepi (chat 4 detik sampai 20 detik, daftar pesan 8 detik sampai 30 detik) dan kembali cepat saat ada pesan. Ada jitter acak supaya 40 HP tidak menembak bersamaan. Di chat, server hanya mengirim **pesan baru** (balasan kosong ±140 byte).
+- Perkiraan beban puncak 40 siswa aktif: ±10 request per detik, tiap request satu query berindeks.
+- Hasil uji di komputer pengembang (Postgres 16 dengan skema ini, 40 klien serentak tanpa jeda, data ±1.400 pesan): ±4.000 request per detik tanpa error, jauh di atas kebutuhan. Login 40 orang serentak rata-rata ±170 ms per login.
+- Catatan jujur: angka itu mengukur biaya query database, bukan server Supabase sungguhan. Free plan Supabase memakai CPU bersama, jadi sebaiknya jangan semua siswa login pada detik yang sama (tiap siswa menjalankan bcrypt dua kali di login pertama: login dan ganti password).
+- Free plan di-**pause setelah 1 minggu tanpa aktivitas**. Sehari sebelum acara, buka website dan login sekali. Kalau ter-pause, klik **Restore** di dashboard Supabase.
+- Website statis disajikan CDN hosting, jadi tidak ikut down saat ramai.
+
+## Struktur kode
+```
+src/main.ts          titik masuk + routing (termasuk tautan reset QR)
+src/api.ts           panggilan ke Supabase (RPC) + pesan error
+src/state.ts         state & penyimpanan sesi
+src/dom.ts           helper DOM, avatar inisial, toast, polling adaptif
+src/icons.ts         ikon SVG
+src/types.ts         tipe data
+src/views/           login, setpw (ganti password pertama), reset (halaman QR),
+                     home, chat, admin
+src/style.css        tampilan
+supabase/schema.sql  database (baru + upgrade)
+```
+
+## Troubleshooting
+| Gejala | Solusi |
+|---|---|
+| "Belum dikonfigurasi" | `config.js` belum diisi (di `dist/` setelah build) |
+| Login admin gagal | Pastikan sudah menjalankan `bootstrap_admin`; username `admin` |
+| `Could not find the function` | Jalankan ulang `schema.sql` (aman diulang) |
+| "Akun ini masih login di perangkat lain" | Minta admin klik **Reset** untuk siswa itu, scan QR-nya, lalu buat password baru. Sesi lama otomatis keluar. |
+| QR "kedaluwarsa" / "sudah pernah di-scan" | Minta admin menekan Reset lagi. Jangan scan dari aplikasi pemindai yang membuka tautan lalu berpindah browser |
+| Lupa password admin | Table Editor > `students` > hapus baris `admin`, lalu jalankan `bootstrap_admin` lagi |

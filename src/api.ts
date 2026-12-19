@@ -1,0 +1,93 @@
+import { state } from "./state";
+import type { AppConfig } from "./types";
+
+export const ERR: Record<string, string> = {
+  SESI_HABIS: "Sesi habis, login lagi.",
+  LOGIN_GAGAL: "Username atau password salah.",
+  AKUN_SEDANG_AKTIF: "Akun ini masih login di perangkat lain. Minta admin reset password untuk memutus sesi.",
+  TERLALU_BANYAK_PERCOBAAN: "Terlalu banyak percobaan. Coba lagi nanti.",
+  WAJIB_GANTI_PASSWORD: "Ganti password awal dulu.",
+  PASSWORD_PENDEK: "Password minimal 6 karakter.",
+  PASSWORD_TERLALU_PANJANG: "Password maksimal 72 karakter.",
+  PASSWORD_SAMA_USERNAME: "Password tidak boleh sama dengan username.",
+  PASSWORD_HARUS_BEDA: "Password harus beda dari yang awal.",
+  SUDAH_GANTI: "Password sudah pernah diganti.",
+  QR_TIDAK_VALID: "QR tidak valid. Minta QR baru ke admin.",
+  QR_SUDAH_DIGUNAKAN: "QR sudah dipakai. Minta QR baru ke admin.",
+  QR_KEDALUWARSA: "QR kedaluwarsa. Minta QR baru ke admin.",
+  TERLALU_CEPAT: "Terlalu cepat. Coba sebentar lagi.",
+  PESAN_TIDAK_VALID: "Pesan kosong atau lebih dari 500 karakter.",
+  PERCAKAPAN_TIDAK_ADA: "Percakapan tidak ditemukan.",
+  PENERIMA_TIDAK_ADA: "Penerima tidak ditemukan.",
+  TIDAK_BISA_KE_DIRI_SENDIRI: "Tidak bisa kirim ke diri sendiri.",
+  BUKAN_ADMIN: "Khusus admin.",
+  DAFTAR_KOSONG: "Daftar nama masih kosong.",
+  TERLALU_BANYAK: "Maksimal 100 nama sekali tambah.",
+  SISWA_TIDAK_ADA: "Siswa tidak ditemukan.",
+  PESAN_TIDAK_ADA: "Pesan tidak ditemukan.",
+};
+
+export const cfg: Partial<AppConfig> = window.APP_CONFIG ?? {};
+
+export function isConfigured(): boolean {
+  return Boolean(
+    cfg.SUPABASE_URL && !/XXXX/.test(cfg.SUPABASE_URL) && cfg.SUPABASE_KEY && !/^ISI_/.test(cfg.SUPABASE_KEY),
+  );
+}
+
+export class ApiError extends Error {
+  constructor(message: string, readonly code = "") {
+    super(message);
+  }
+}
+
+/** Dipasang di main.ts. */
+export const hooks = {
+  onExpired: (): void => undefined,
+  onMustChange: (): void => undefined,
+};
+
+export async function rpc<T>(name: string, args: Record<string, unknown> = {}): Promise<T> {
+  const key = cfg.SUPABASE_KEY ?? "";
+  const headers: Record<string, string> = { "Content-Type": "application/json", apikey: key };
+  // Key baru "sb_publishable_..." bukan JWT, jadi tidak boleh dikirim lewat Authorization.
+  if (!key.startsWith("sb_")) headers["Authorization"] = "Bearer " + key;
+
+  let res: Response;
+  try {
+    res = await fetch(`${cfg.SUPABASE_URL}/rest/v1/rpc/${name}`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(args),
+    });
+  } catch {
+    throw new ApiError("Tidak ada koneksi internet.", "OFFLINE");
+  }
+
+  let data: unknown = null;
+  try { data = await res.json(); } catch { /* body kosong */ }
+
+  if (!res.ok) {
+    const code = typeof data === "object" && data && "message" in data ? String((data as { message: unknown }).message) : "";
+    const friendly = ERR[code] ?? (code && !/function|schema|relation/i.test(code) ? code : "Terjadi kesalahan, coba lagi.");
+    throw new ApiError(friendly, code);
+  }
+  return data as T;
+}
+
+/** RPC yang butuh login: token disisipkan otomatis. */
+export async function call<T>(name: string, args: Record<string, unknown> = {}): Promise<T> {
+  try {
+    return await rpc<T>(name, { p_token: state.token, ...args });
+  } catch (e) {
+    if (e instanceof ApiError) {
+      if (e.code === "SESI_HABIS") hooks.onExpired();
+      else if (e.code === "WAJIB_GANTI_PASSWORD") hooks.onMustChange();
+    }
+    throw e;
+  }
+}
+
+export function errMsg(e: unknown): string {
+  return e instanceof Error ? e.message : "Terjadi kesalahan.";
+}

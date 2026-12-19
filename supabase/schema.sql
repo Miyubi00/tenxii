@@ -1,0 +1,770 @@
+-- =====================================================================
+--  SURAT KALENG - skema database Supabase (v2)
+--  Cara pakai: Supabase > SQL Editor > New query > tempel SEMUA isi
+--  file ini > Run.
+--
+--  * Project baru     : langsung jalankan.
+--  * Sudah pakai v1   : jalankan saja, otomatis di-upgrade (data siswa
+--                       dan pesan tetap aman; semua siswa lama diminta
+--                       ganti password saat login berikutnya).
+--  * Aman dijalankan berulang kali.
+--
+--  Prinsip keamanan:
+--   * Semua tabel dikunci (RLS aktif, tanpa policy, hak akses dicabut).
+--     Browser TIDAK bisa membaca tabel langsung, hanya memanggil fungsi.
+--   * Fungsi untuk penerima TIDAK PERNAH mengembalikan identitas pengirim.
+--   * Password disimpan sebagai hash bcrypt.
+--   * Satu akun hanya punya satu sesi aktif. Kalau sesi masih aktif,
+--     login dari perangkat lain ditolak dan diarahkan minta admin
+--     reset password (QR) untuk memutus sesi lama.
+--   * Reset password: admin membuat token acak sekali pakai (berlaku 3
+--     menit untuk di-scan). Yang disimpan di database hanya hash-nya.
+-- =====================================================================
+
+create extension if not exists pgcrypto with schema extensions;
+
+-- Sisa fitur avatar emoji (tidak dipakai lagi): bersihkan bila ada.
+drop function if exists public._rand_avatar();
+drop function if exists public._avatar_pool();
+
+-- ---------------------------------------------------------------------
+--  TABEL
+-- ---------------------------------------------------------------------
+create table if not exists public.students (
+  id          uuid primary key default gen_random_uuid(),
+  name        text not null check (char_length(name) between 1 and 60),
+  username    text not null unique check (username ~ '^[a-z0-9]{2,20}$'),
+  pass_hash   text not null,
+  must_change boolean not null default true,
+  is_admin    boolean not null default false,
+  created_at  timestamptz not null default now()
+);
+alter table public.students drop column if exists avatar;
+
+-- Upgrade dari v1: pin_hash -> pass_hash, tambah must_change
+do $$
+begin
+  if exists (select 1 from information_schema.columns
+              where table_schema = 'public' and table_name = 'students' and column_name = 'pin_hash') then
+    alter table public.students rename column pin_hash to pass_hash;
+  end if;
+  if not exists (select 1 from information_schema.columns
+                  where table_schema = 'public' and table_name = 'students' and column_name = 'must_change') then
+    alter table public.students add column must_change boolean not null default true;
+    update public.students set must_change = false where is_admin;
+  end if;
+end $$;
+
+create table if not exists public.sessions (
+  token      uuid primary key default gen_random_uuid(),
+  student_id uuid not null references public.students(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null default now() + interval '14 days'
+);
+create index if not exists sessions_expires_idx on public.sessions(expires_at);
+drop index if exists public.sessions_student_idx;
+
+-- Satu akun = satu sesi (satu perangkat). Sesi ganda dari versi lama
+-- dibersihkan dengan menyisakan sesi terbaru tiap siswa, lalu dikunci di DB.
+delete from public.sessions a
+using public.sessions b
+where a.student_id = b.student_id
+  and (a.created_at < b.created_at
+       or (a.created_at = b.created_at and a.token < b.token));
+create unique index if not exists sessions_student_uq on public.sessions(student_id);
+
+create table if not exists public.login_attempts (
+  id         bigint generated always as identity primary key,
+  username   text not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists login_attempts_idx on public.login_attempts(username, created_at);
+
+create table if not exists public.alias_pool (
+  name text primary key
+);
+alter table public.alias_pool drop column if exists emoji;
+
+-- Satu percakapan = satu pasangan (pengirim -> penerima).
+-- sender_id TIDAK PERNAH dikirim ke penerima. Penerima hanya lihat julukan.
+create table if not exists public.conversations (
+  id              uuid primary key default gen_random_uuid(),
+  sender_id       uuid not null references public.students(id) on delete cascade,
+  recipient_id    uuid not null references public.students(id) on delete cascade,
+  alias           text not null,
+  created_at      timestamptz not null default now(),
+  last_message_at timestamptz not null default now(),
+  unique (sender_id, recipient_id),
+  check (sender_id <> recipient_id)
+);
+create index if not exists conversations_recipient_idx on public.conversations(recipient_id);
+create index if not exists conversations_sender_idx on public.conversations(sender_id);
+alter table public.conversations drop column if exists emoji;
+
+create table if not exists public.messages (
+  id              bigint generated always as identity primary key,
+  conversation_id uuid not null references public.conversations(id) on delete cascade,
+  author_id       uuid not null references public.students(id) on delete cascade,
+  body            text not null check (char_length(body) between 1 and 500),
+  created_at      timestamptz not null default now(),
+  read_at         timestamptz
+);
+create index if not exists messages_conv_idx on public.messages(conversation_id, id);
+create index if not exists messages_author_idx on public.messages(author_id, created_at);
+create index if not exists messages_unread_idx on public.messages(conversation_id) where read_at is null;
+
+create table if not exists public.reports (
+  id          bigint generated always as identity primary key,
+  message_id  bigint not null references public.messages(id) on delete cascade,
+  reporter_id uuid not null references public.students(id) on delete cascade,
+  reason      text,
+  created_at  timestamptz not null default now(),
+  unique (message_id, reporter_id)
+);
+
+-- Token reset password (dari QR). Hanya hash yang disimpan.
+create table if not exists public.reset_tokens (
+  id         bigint generated always as identity primary key,
+  student_id uuid not null references public.students(id) on delete cascade,
+  token_hash text not null unique,
+  expires_at timestamptz not null,          -- batas waktu untuk SCAN (3 menit)
+  claimed_at timestamptz,                   -- waktu QR di-scan
+  claim_hash text,                          -- rahasia milik perangkat yang scan
+  used_at    timestamptz,                   -- waktu password berhasil diganti
+  created_at timestamptz not null default now()
+);
+create index if not exists reset_tokens_student_idx on public.reset_tokens(student_id);
+
+-- Julukan unik per penerima (jaga-jaga kalau ada dua kiriman bersamaan)
+do $$
+begin
+  create unique index if not exists conversations_alias_uq on public.conversations(recipient_id, alias);
+exception when others then
+  raise notice 'Indeks julukan unik dilewati (ada data lama yang bentrok): %', sqlerrm;
+end $$;
+
+-- ---------------------------------------------------------------------
+--  KUNCI SEMUA TABEL
+-- ---------------------------------------------------------------------
+alter table public.students       enable row level security;
+alter table public.sessions       enable row level security;
+alter table public.login_attempts enable row level security;
+alter table public.alias_pool     enable row level security;
+alter table public.conversations  enable row level security;
+alter table public.messages       enable row level security;
+alter table public.reports        enable row level security;
+alter table public.reset_tokens   enable row level security;
+
+revoke all on table public.students, public.sessions, public.login_attempts,
+  public.alias_pool, public.conversations, public.messages, public.reports,
+  public.reset_tokens
+  from anon, authenticated;
+
+insert into public.alias_pool(name) values
+  ('Kucing Misterius'), ('Panda Rahasia'), ('Rubah Senyap'),
+  ('Kodok Penyamar'), ('Burung Hantu'), ('Unicorn Gaib'),
+  ('Kelinci Diam-diam'), ('Pinguin Anonim'), ('Koala Samar'),
+  ('Dino Tersembunyi'), ('Alpaka Rahasia'), ('Lumba-lumba Gelap'),
+  ('Hamster Penyelinap'), ('Beruang Bisik'), ('Gurita Samaran'),
+  ('Singa Malu-malu'), ('Bebek Detektif'), ('Kura-kura Tenang')
+on conflict (name) do nothing;
+
+-- ---------------------------------------------------------------------
+--  BERSIHKAN FUNGSI LAMA (v1) YANG TANDA TANGANNYA BERUBAH
+-- ---------------------------------------------------------------------
+drop function if exists public._me(uuid);
+drop function if exists public._gen_pin();
+drop function if exists public.app_thread(uuid, uuid);
+drop function if exists public.admin_reset_pin(uuid, uuid);
+drop function if exists public.app_login(text, text);      -- parameter p_pin -> p_password
+drop function if exists public.bootstrap_admin(text);      -- parameter p_pin -> p_password
+
+-- ---------------------------------------------------------------------
+--  FUNGSI INTERNAL (tidak bisa dipanggil dari browser)
+-- ---------------------------------------------------------------------
+create or replace function public._hash_tok(p text)
+returns text language sql immutable
+set search_path = public, extensions as $$
+  select encode(digest(p, 'sha256'), 'hex');
+$$;
+
+-- Mengembalikan id siswa dari token sesi.
+-- p_pending = true: boleh dipakai walau belum ganti password awal.
+create or replace function public._me(p_token uuid, p_pending boolean default false)
+returns uuid language plpgsql security definer
+set search_path = public, extensions as $$
+declare v uuid; mc boolean;
+begin
+  select s.id, s.must_change into v, mc
+    from sessions x join students s on s.id = x.student_id
+   where x.token = p_token and x.expires_at > now();
+  if v is null then raise exception 'SESI_HABIS'; end if;
+  if mc and not p_pending then raise exception 'WAJIB_GANTI_PASSWORD'; end if;
+  return v;
+end $$;
+
+create or replace function public._admin(p_token uuid)
+returns uuid language plpgsql security definer
+set search_path = public, extensions as $$
+declare v uuid;
+begin
+  v := _me(p_token);
+  if not exists (select 1 from students where id = v and is_admin) then
+    raise exception 'BUKAN_ADMIN';
+  end if;
+  return v;
+end $$;
+
+-- Password awal acak 8 karakter (tanpa huruf/angka yang mirip: 0 o 1 l i)
+create or replace function public._gen_pass()
+returns text language plpgsql volatile
+set search_path = public, extensions as $$
+declare
+  chars text := 'abcdefghjkmnpqrstuvwxyz23456789';
+  b bytea := gen_random_bytes(8);
+  out text := '';
+  i int;
+begin
+  for i in 0..7 loop
+    out := out || substr(chars, 1 + (get_byte(b, i) % length(chars)), 1);
+  end loop;
+  return out;
+end $$;
+
+create or replace function public._validate_pass(p_pass text, p_username text)
+returns void language plpgsql immutable
+set search_path = public, extensions as $$
+begin
+  if p_pass is null or char_length(p_pass) < 6 then raise exception 'PASSWORD_PENDEK'; end if;
+  if octet_length(p_pass) > 72 then raise exception 'PASSWORD_TERLALU_PANJANG'; end if;
+  if lower(p_pass) = lower(coalesce(p_username, '')) then raise exception 'PASSWORD_SAMA_USERNAME'; end if;
+end $$;
+
+create or replace function public._check_rate(p_student uuid)
+returns void language plpgsql security definer
+set search_path = public, extensions as $$
+begin
+  if (select count(*) from messages
+       where author_id = p_student and created_at > now() - interval '1 minute') >= 15 then
+    raise exception 'TERLALU_CEPAT';
+  end if;
+end $$;
+
+-- ---------------------------------------------------------------------
+--  LOGIN / SESI / GANTI PASSWORD
+-- ---------------------------------------------------------------------
+create or replace function public.app_login(p_username text, p_password text)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  s students%rowtype;
+  v_token uuid;
+  v_user text := left(lower(trim(coalesce(p_username, ''))), 40);
+begin
+  delete from login_attempts where created_at < now() - interval '1 hour';
+
+  if (select count(*) from login_attempts
+       where username = v_user and created_at > now() - interval '10 minutes') >= 8 then
+    return json_build_object('ok', false, 'error', 'TERLALU_BANYAK_PERCOBAAN');
+  end if;
+
+  select * into s from students where username = v_user for update;
+  if not found or s.pass_hash <> crypt(coalesce(p_password, ''), s.pass_hash) then
+    insert into login_attempts(username) values (v_user);
+    return json_build_object('ok', false, 'error', 'LOGIN_GAGAL');
+  end if;
+
+  delete from login_attempts where username = v_user;
+  delete from sessions where expires_at < now();
+
+  -- Satu akun hanya boleh aktif di satu perangkat. Sesi lama harus diputus
+  -- lewat reset password admin (QR) agar perangkat baru bisa login.
+  if exists (select 1 from sessions where student_id = s.id) then
+    return json_build_object('ok', false, 'error', 'AKUN_SEDANG_AKTIF');
+  end if;
+
+  insert into sessions(student_id) values (s.id) returning token into v_token;
+
+  return json_build_object(
+    'ok', true,
+    'token', v_token,
+    'me', json_build_object('id', s.id, 'name', s.name, 'is_admin', s.is_admin, 'must_change', s.must_change)
+  );
+end $$;
+
+create or replace function public.app_me(p_token uuid)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare v uuid := _me(p_token, true); s students%rowtype;
+begin
+  select * into s from students where id = v;
+  return json_build_object('id', s.id, 'name', s.name, 'is_admin', s.is_admin, 'must_change', s.must_change);
+end $$;
+
+create or replace function public.app_logout(p_token uuid)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+begin
+  delete from sessions where token = p_token;
+  return json_build_object('ok', true);
+end $$;
+
+-- Ganti password awal (wajib saat pertama kali masuk)
+create or replace function public.app_set_password(p_token uuid, p_new text)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare v uuid := _me(p_token, true); s students%rowtype;
+begin
+  select * into s from students where id = v for update;
+  if not s.must_change then raise exception 'SUDAH_GANTI'; end if;
+  perform _validate_pass(p_new, s.username);
+  if s.pass_hash = crypt(p_new, s.pass_hash) then raise exception 'PASSWORD_HARUS_BEDA'; end if;
+
+  update students set pass_hash = crypt(p_new, gen_salt('bf', 8)), must_change = false where id = v;
+  delete from sessions where student_id = v and token <> p_token;
+  return json_build_object('ok', true);
+end $$;
+
+-- ---------------------------------------------------------------------
+--  RESET PASSWORD LEWAT QR (tanpa login)
+-- ---------------------------------------------------------------------
+-- Dipanggil halaman yang dibuka dari hasil scan QR. Mengklaim token:
+-- hanya perangkat pertama yang berhasil scan yang bisa melanjutkan.
+create or replace function public.reset_peek(p_token text)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare r reset_tokens%rowtype; v_name text; v_claim text;
+begin
+  select * into r from reset_tokens where token_hash = _hash_tok(coalesce(p_token, '')) for update;
+  if not found or r.used_at is not null then raise exception 'QR_TIDAK_VALID'; end if;
+  if r.claimed_at is not null then raise exception 'QR_SUDAH_DIGUNAKAN'; end if;
+  if r.expires_at <= now() then raise exception 'QR_KEDALUWARSA'; end if;
+
+  v_claim := encode(gen_random_bytes(16), 'hex');
+  update reset_tokens set claimed_at = now(), claim_hash = _hash_tok(v_claim) where id = r.id;
+  select name into v_name from students where id = r.student_id;
+
+  return json_build_object('name', v_name, 'claim', v_claim, 'seconds', 300);
+end $$;
+
+-- Siswa memasukkan password baru (maks 5 menit setelah scan). Langsung login.
+create or replace function public.reset_apply(p_token text, p_claim text, p_new text)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare r reset_tokens%rowtype; s students%rowtype; v_token uuid;
+begin
+  select * into r from reset_tokens where token_hash = _hash_tok(coalesce(p_token, '')) for update;
+  if not found or r.used_at is not null or r.claimed_at is null
+     or r.claim_hash is distinct from _hash_tok(coalesce(p_claim, '')) then
+    raise exception 'QR_TIDAK_VALID';
+  end if;
+  if r.claimed_at + interval '5 minutes' <= now() then raise exception 'QR_KEDALUWARSA'; end if;
+
+  select * into s from students where id = r.student_id for update;
+  perform _validate_pass(p_new, s.username);
+
+  update students set pass_hash = crypt(p_new, gen_salt('bf', 8)), must_change = false where id = s.id;
+  delete from sessions where student_id = s.id;
+  delete from login_attempts where username = s.username;
+  update reset_tokens set used_at = now() where id = r.id;
+
+  insert into sessions(student_id) values (s.id) returning token into v_token;
+  return json_build_object(
+    'ok', true,
+    'token', v_token,
+    'me', json_build_object('id', s.id, 'name', s.name, 'is_admin', s.is_admin, 'must_change', false)
+  );
+end $$;
+
+-- ---------------------------------------------------------------------
+--  FUNGSI UNTUK SISWA
+-- ---------------------------------------------------------------------
+create or replace function public.app_students(p_token uuid)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare me uuid := _me(p_token);
+begin
+  return coalesce((
+    select json_agg(json_build_object(
+             'id', s.id,
+             'name', s.name,
+             'conv_id', (select c.id from conversations c
+                          where c.sender_id = me and c.recipient_id = s.id)
+           ) order by s.name)
+      from students s
+     where s.id <> me and not s.is_admin
+  ), '[]'::json);
+end $$;
+
+create or replace function public.app_start(p_token uuid, p_recipient uuid, p_body text)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  me uuid := _me(p_token);
+  r students%rowtype;
+  c conversations%rowtype;
+  v_body text := trim(coalesce(p_body, ''));
+  v_alias text;
+  n int;
+begin
+  if char_length(v_body) = 0 or char_length(v_body) > 500 then
+    raise exception 'PESAN_TIDAK_VALID';
+  end if;
+  if p_recipient = me then raise exception 'TIDAK_BISA_KE_DIRI_SENDIRI'; end if;
+
+  select * into r from students where id = p_recipient;
+  if not found or r.is_admin then raise exception 'PENERIMA_TIDAK_ADA'; end if;
+
+  perform _check_rate(me);
+
+  select * into c from conversations where sender_id = me and recipient_id = p_recipient;
+  if not found then
+    -- serialkan pemilihan julukan per penerima agar tidak bentrok
+    perform pg_advisory_xact_lock(hashtext(p_recipient::text));
+
+    select a.name into v_alias
+      from alias_pool a
+     where not exists (select 1 from conversations x
+                        where x.recipient_id = p_recipient and x.alias = a.name)
+     order by random() limit 1;
+    if v_alias is null then
+      n := (select count(*) from conversations where recipient_id = p_recipient) + 1;
+      while exists (select 1 from conversations where recipient_id = p_recipient and alias = 'Anonim #' || n) loop
+        n := n + 1;
+      end loop;
+      v_alias := 'Anonim #' || n;
+    end if;
+
+    insert into conversations(sender_id, recipient_id, alias)
+    values (me, p_recipient, v_alias)
+    on conflict (sender_id, recipient_id) do update set last_message_at = now()
+    returning * into c;
+  end if;
+
+  insert into messages(conversation_id, author_id, body) values (c.id, me, v_body);
+  update conversations set last_message_at = now() where id = c.id;
+
+  return json_build_object('conversation_id', c.id);
+end $$;
+
+create or replace function public.app_post(p_token uuid, p_conv uuid, p_body text)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  me uuid := _me(p_token);
+  c conversations%rowtype;
+  v_body text := trim(coalesce(p_body, ''));
+begin
+  if char_length(v_body) = 0 or char_length(v_body) > 500 then
+    raise exception 'PESAN_TIDAK_VALID';
+  end if;
+
+  select * into c from conversations
+   where id = p_conv and (sender_id = me or recipient_id = me);
+  if not found then raise exception 'PERCAKAPAN_TIDAK_ADA'; end if;
+
+  perform _check_rate(me);
+
+  insert into messages(conversation_id, author_id, body) values (c.id, me, v_body);
+  update conversations set last_message_at = now() where id = c.id;
+
+  return json_build_object('ok', true);
+end $$;
+
+-- Daftar percakapan (ringan: preview dipotong 80 karakter)
+--   kind = 'in'  -> saya penerima, judul = julukan (pengirim rahasia)
+--   kind = 'out' -> saya pengirim, judul = nama asli penerima
+create or replace function public.app_inbox(p_token uuid)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare me uuid := _me(p_token);
+begin
+  return coalesce((
+    select json_agg(t order by t.last_message_at desc)
+      from (
+        select c.id,
+               case when c.recipient_id = me then 'in' else 'out' end as kind,
+               case when c.recipient_id = me then c.alias else rs.name end as title,
+               c.last_message_at,
+               left(lm.body, 80) as preview,
+               (lm.author_id = me) as last_mine,
+               (select count(*) from messages m
+                 where m.conversation_id = c.id and m.author_id <> me and m.read_at is null) as unread
+          from conversations c
+          join students rs on rs.id = c.recipient_id
+          left join lateral (
+            select m.body, m.author_id from messages m
+             where m.conversation_id = c.id order by m.id desc limit 1
+          ) lm on true
+         where c.sender_id = me or c.recipient_id = me
+      ) t
+  ), '[]'::json);
+end $$;
+
+-- Isi percakapan. p_after = id pesan terakhir yang sudah dimiliki klien
+-- (0 = ambil 100 pesan terakhir). Hanya pesan baru yang dikirim = hemat.
+-- peer_read = id pesan SAYA terbaru yang sudah dibaca lawan bicara.
+create or replace function public.app_thread(p_token uuid, p_conv uuid, p_after bigint default 0)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  me uuid := _me(p_token);
+  c conversations%rowtype;
+  v_title text;
+begin
+  select * into c from conversations
+   where id = p_conv and (sender_id = me or recipient_id = me);
+  if not found then raise exception 'PERCAKAPAN_TIDAK_ADA'; end if;
+
+  update messages set read_at = now()
+   where conversation_id = c.id and author_id <> me and read_at is null;
+
+  v_title := case when c.recipient_id = me then c.alias
+                  else (select name from students where id = c.recipient_id) end;
+
+  return json_build_object(
+    'conv', json_build_object(
+      'id', c.id,
+      'kind', case when c.recipient_id = me then 'in' else 'out' end,
+      'title', v_title
+    ),
+    'peer_read', coalesce((select max(m.id) from messages m
+                            where m.conversation_id = c.id and m.author_id = me
+                              and m.read_at is not null), 0),
+    'messages', coalesce((
+      select json_agg(x order by x.id)
+        from (
+          select m.id, m.body, m.created_at, (m.author_id = me) as mine
+            from messages m
+           where m.conversation_id = c.id and m.id > coalesce(p_after, 0)
+           order by case when coalesce(p_after, 0) = 0 then -m.id else m.id end
+           limit 100
+        ) x
+    ), '[]'::json)
+  );
+end $$;
+
+create or replace function public.app_report(p_token uuid, p_message bigint, p_reason text default null)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare me uuid := _me(p_token);
+begin
+  if not exists (
+    select 1 from messages m
+      join conversations c on c.id = m.conversation_id
+     where m.id = p_message and m.author_id <> me
+       and (c.sender_id = me or c.recipient_id = me)
+  ) then
+    raise exception 'PESAN_TIDAK_ADA';
+  end if;
+
+  insert into reports(message_id, reporter_id, reason)
+  values (p_message, me, left(nullif(trim(coalesce(p_reason, '')), ''), 200))
+  on conflict do nothing;
+
+  return json_build_object('ok', true);
+end $$;
+
+-- ---------------------------------------------------------------------
+--  FUNGSI UNTUK ADMIN
+-- ---------------------------------------------------------------------
+create or replace function public.admin_overview(p_token uuid)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+begin
+  perform _admin(p_token);
+  return json_build_object(
+    'stats', json_build_object(
+      'students',      (select count(*) from students where not is_admin),
+      'conversations', (select count(*) from conversations),
+      'messages',      (select count(*) from messages),
+      'reports',       (select count(*) from reports)
+    ),
+    'students', coalesce((
+      select json_agg(json_build_object(
+               'id', s.id, 'name', s.name, 'username', s.username,
+               'pending', s.must_change
+             ) order by s.name)
+        from students s where not s.is_admin
+    ), '[]'::json),
+    'reports', coalesce((
+      select json_agg(json_build_object(
+               'id', r.id,
+               'created_at', r.created_at,
+               'reason', r.reason,
+               'message_id', m.id,
+               'body', m.body,
+               'author', a.name,
+               'to_name', (select z.name from students z
+                            where z.id = case when m.author_id = c.sender_id
+                                              then c.recipient_id else c.sender_id end),
+               'reporter', rp.name
+             ) order by r.created_at desc)
+        from reports r
+        join messages m on m.id = r.message_id
+        join conversations c on c.id = m.conversation_id
+        join students a on a.id = m.author_id
+        join students rp on rp.id = r.reporter_id
+    ), '[]'::json)
+  );
+end $$;
+
+-- Tambah banyak siswa. Mengembalikan username + password awal (tampil sekali!)
+create or replace function public.admin_add_students(p_token uuid, p_names text[])
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  n text; base text; cand text; i int; pw text;
+  out_rows jsonb := '[]'::jsonb;
+begin
+  perform _admin(p_token);
+  if p_names is null or coalesce(array_length(p_names, 1), 0) = 0 then
+    raise exception 'DAFTAR_KOSONG';
+  end if;
+  if array_length(p_names, 1) > 100 then raise exception 'TERLALU_BANYAK'; end if;
+
+  foreach n in array p_names loop
+    n := left(trim(coalesce(n, '')), 60);
+    continue when n = '';
+
+    base := left(lower(regexp_replace(split_part(n, ' ', 1), '[^a-zA-Z0-9]', '', 'g')), 12);
+    if char_length(base) < 2 then base := 'siswa'; end if;
+
+    cand := base; i := 1;
+    while exists (select 1 from students where username = cand) loop
+      i := i + 1;
+      cand := base || i;
+    end loop;
+
+    pw := _gen_pass();
+    insert into students(name, username, pass_hash, must_change)
+    values (n, cand, crypt(pw, gen_salt('bf', 8)), true);
+
+    out_rows := out_rows || jsonb_build_object('name', n, 'username', cand, 'password', pw);
+  end loop;
+
+  return out_rows::json;
+end $$;
+
+-- Admin membuat QR reset untuk satu siswa. QR berlaku 3 menit untuk di-scan.
+-- Password lama TIDAK berubah sampai siswa benar-benar menyimpan password baru.
+create or replace function public.admin_start_reset(p_token uuid, p_student uuid)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare v_name text; raw text;
+begin
+  perform _admin(p_token);
+  select name into v_name from students where id = p_student and not is_admin;
+  if not found then raise exception 'SISWA_TIDAK_ADA'; end if;
+
+  delete from reset_tokens where created_at < now() - interval '1 day';
+  delete from reset_tokens where student_id = p_student and used_at is null;
+
+  raw := encode(gen_random_bytes(16), 'hex');
+  insert into reset_tokens(student_id, token_hash, expires_at)
+  values (p_student, _hash_tok(raw), now() + interval '3 minutes');
+
+  return json_build_object('token', raw, 'expires_in', 180, 'name', v_name);
+end $$;
+
+-- Status QR untuk ditampilkan di layar admin: waiting | scanned | done | expired
+create or replace function public.admin_reset_status(p_token uuid, p_reset text)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare r reset_tokens%rowtype; st text;
+begin
+  perform _admin(p_token);
+  select * into r from reset_tokens where token_hash = _hash_tok(coalesce(p_reset, ''));
+  if not found then return json_build_object('state', 'expired'); end if;
+  st := case
+    when r.used_at is not null then 'done'
+    when r.claimed_at is not null and r.claimed_at + interval '5 minutes' > now() then 'scanned'
+    when r.claimed_at is null and r.expires_at > now() then 'waiting'
+    else 'expired' end;
+  return json_build_object('state', st);
+end $$;
+
+create or replace function public.admin_delete_student(p_token uuid, p_student uuid)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+begin
+  perform _admin(p_token);
+  delete from students where id = p_student and not is_admin;
+  if not found then raise exception 'SISWA_TIDAK_ADA'; end if;
+  return json_build_object('ok', true);
+end $$;
+
+create or replace function public.admin_delete_message(p_token uuid, p_message bigint)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+begin
+  perform _admin(p_token);
+  delete from messages where id = p_message;
+  return json_build_object('ok', true);
+end $$;
+
+create or replace function public.admin_dismiss_report(p_token uuid, p_report bigint)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+begin
+  perform _admin(p_token);
+  delete from reports where id = p_report;
+  return json_build_object('ok', true);
+end $$;
+
+-- Membuat akun admin pertama. HANYA dari SQL Editor.
+-- Pemakaian:  select public.bootstrap_admin('PASSWORD-ADMIN-KAMU');
+create or replace function public.bootstrap_admin(p_password text)
+returns text language plpgsql security definer
+set search_path = public, extensions as $$
+begin
+  if exists (select 1 from students where is_admin) then
+    raise exception 'Admin sudah ada. Jika lupa password admin: hapus baris admin di Table Editor (tabel students), lalu jalankan ini lagi.';
+  end if;
+  if char_length(coalesce(p_password, '')) < 8 then
+    raise exception 'Password admin minimal 8 karakter.';
+  end if;
+  insert into students(name, username, pass_hash, is_admin, must_change)
+  values ('Admin', 'admin', crypt(p_password, gen_salt('bf', 10)), true, false);
+  return 'Admin dibuat. Login dengan username: admin';
+end $$;
+
+-- ---------------------------------------------------------------------
+--  HAK AKSES FUNGSI
+-- ---------------------------------------------------------------------
+revoke execute on function public._hash_tok(text)                    from public, anon, authenticated;
+revoke execute on function public._me(uuid, boolean)                 from public, anon, authenticated;
+revoke execute on function public._admin(uuid)                       from public, anon, authenticated;
+revoke execute on function public._gen_pass()                        from public, anon, authenticated;
+revoke execute on function public._validate_pass(text, text)         from public, anon, authenticated;
+revoke execute on function public._check_rate(uuid)                  from public, anon, authenticated;
+revoke execute on function public.bootstrap_admin(text)              from public, anon, authenticated;
+
+grant execute on function public.app_login(text, text)                  to anon, authenticated;
+grant execute on function public.app_me(uuid)                           to anon, authenticated;
+grant execute on function public.app_logout(uuid)                       to anon, authenticated;
+grant execute on function public.app_set_password(uuid, text)           to anon, authenticated;
+grant execute on function public.reset_peek(text)                       to anon, authenticated;
+grant execute on function public.reset_apply(text, text, text)          to anon, authenticated;
+grant execute on function public.app_students(uuid)                     to anon, authenticated;
+grant execute on function public.app_start(uuid, uuid, text)            to anon, authenticated;
+grant execute on function public.app_post(uuid, uuid, text)             to anon, authenticated;
+grant execute on function public.app_inbox(uuid)                        to anon, authenticated;
+grant execute on function public.app_thread(uuid, uuid, bigint)         to anon, authenticated;
+grant execute on function public.app_report(uuid, bigint, text)         to anon, authenticated;
+grant execute on function public.admin_overview(uuid)                   to anon, authenticated;
+grant execute on function public.admin_add_students(uuid, text[])       to anon, authenticated;
+grant execute on function public.admin_start_reset(uuid, uuid)          to anon, authenticated;
+grant execute on function public.admin_reset_status(uuid, text)         to anon, authenticated;
+grant execute on function public.admin_delete_student(uuid, uuid)       to anon, authenticated;
+grant execute on function public.admin_delete_message(uuid, bigint)     to anon, authenticated;
+grant execute on function public.admin_dismiss_report(uuid, bigint)     to anon, authenticated;
+
+notify pgrst, 'reload schema';
+
+-- =====================================================================
+--  PROJECT BARU? Jalankan sebagai query terpisah setelah ini:
+--     select public.bootstrap_admin('GANTI-DENGAN-PASSWORD-ADMINMU');
+--  (Sudah punya admin dari v1? Tidak perlu, password admin lamamu tetap
+--   berlaku.)
+-- =====================================================================
