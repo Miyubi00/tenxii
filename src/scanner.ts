@@ -133,7 +133,7 @@ export function openQrScanner(): void {
     if (!token) {
       if (Date.now() - lastBad > 2000) {
         lastBad = Date.now();
-        setNote("QR bukan QR reset Surat Kaleng.", true);
+        setNote("QR bukan QR reset AnonTalk.", true);
       }
       return;
     }

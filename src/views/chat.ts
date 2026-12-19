@@ -1,5 +1,5 @@
 import { call, errMsg } from "../api";
-import { avatar, clock, confirmDialog, h, mount, poll, setChildren, stopPoll, toast } from "../dom";
+import { avatar, clock, h, mount, poll, setChildren, stopPoll, toast } from "../dom";
 import { icon } from "../icons";
 import { state, views } from "../state";
 import type { Message, Thread } from "../types";
@@ -12,7 +12,7 @@ export async function viewChat(convId: string): Promise<void> {
   stopPoll();
   state.view = "chat";
   state.convId = convId;
-  document.title = "Surat Kaleng";
+  document.title = "AnonTalk";
 
   let lastId = 0;
   let peerRead = 0;
@@ -71,21 +71,6 @@ export async function viewChat(convId: string): Promise<void> {
 
   mount(h("div", { class: "chat" }, top, msgs, composer));
 
-  async function report(id: number): Promise<void> {
-    const yes = await confirmDialog("Pesan ini akan dikirim ke admin untuk ditinjau.", {
-      title: "Laporkan pesan?",
-      ok: "Laporkan",
-      danger: true,
-    });
-    if (!yes) return;
-    try {
-      await call("app_report", { p_message: id, p_reason: null });
-      toast("Laporan terkirim", "good");
-    } catch (e) {
-      toast(errMsg(e), "bad");
-    }
-  }
-
   function bubble(m: Message): HTMLElement {
     const status = h("span", null, "");
     if (m.mine) receipts.set(m.id, status);
@@ -98,7 +83,6 @@ export async function viewChat(convId: string): Promise<void> {
         { class: "time" },
         clock(m.created_at),
         m.mine ? status : null,
-        !m.mine ? h("button", { class: "rep", type: "button", onclick: () => void report(m.id) }, "Laporkan") : null,
       ),
     );
   }

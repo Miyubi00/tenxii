@@ -68,21 +68,9 @@ export interface AdminStudent {
   pending: boolean;
 }
 
-export interface AdminReport {
-  id: number;
-  created_at: string;
-  reason: string | null;
-  message_id: number;
-  body: string;
-  author: string;
-  to_name: string;
-  reporter: string;
-}
-
 export interface Overview {
-  stats: { students: number; conversations: number; messages: number; reports: number };
+  stats: { students: number; conversations: number; messages: number };
   students: AdminStudent[];
-  reports: AdminReport[];
 }
 
 export interface ResetStart {

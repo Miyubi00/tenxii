@@ -1,5 +1,5 @@
 -- =====================================================================
---  SURAT KALENG - skema database Supabase (v2)
+--  ANONTALK - skema database Supabase (v2)
 --  Cara pakai: Supabase > SQL Editor > New query > tempel SEMUA isi
 --  file ini > Run.
 --
@@ -117,14 +117,7 @@ create index if not exists messages_conv_idx on public.messages(conversation_id,
 create index if not exists messages_author_idx on public.messages(author_id, created_at);
 create index if not exists messages_unread_idx on public.messages(conversation_id) where read_at is null;
 
-create table if not exists public.reports (
-  id          bigint generated always as identity primary key,
-  message_id  bigint not null references public.messages(id) on delete cascade,
-  reporter_id uuid not null references public.students(id) on delete cascade,
-  reason      text,
-  created_at  timestamptz not null default now(),
-  unique (message_id, reporter_id)
-);
+drop table if exists public.reports cascade;
 
 -- Token reset password (dari QR). Hanya hash yang disimpan.
 create table if not exists public.reset_tokens (
@@ -156,11 +149,10 @@ alter table public.login_attempts enable row level security;
 alter table public.alias_pool     enable row level security;
 alter table public.conversations  enable row level security;
 alter table public.messages       enable row level security;
-alter table public.reports        enable row level security;
 alter table public.reset_tokens   enable row level security;
 
 revoke all on table public.students, public.sessions, public.login_attempts,
-  public.alias_pool, public.conversations, public.messages, public.reports,
+  public.alias_pool, public.conversations, public.messages,
   public.reset_tokens
   from anon, authenticated;
 
@@ -182,6 +174,8 @@ drop function if exists public.app_thread(uuid, uuid);
 drop function if exists public.admin_reset_pin(uuid, uuid);
 drop function if exists public.app_login(text, text);      -- parameter p_pin -> p_password
 drop function if exists public.bootstrap_admin(text);      -- parameter p_pin -> p_password
+drop function if exists public.app_report(uuid, bigint, text);
+drop function if exists public.admin_dismiss_report(uuid, bigint);
 
 -- ---------------------------------------------------------------------
 --  FUNGSI INTERNAL (tidak bisa dipanggil dari browser)
@@ -554,27 +548,6 @@ begin
   );
 end $$;
 
-create or replace function public.app_report(p_token uuid, p_message bigint, p_reason text default null)
-returns json language plpgsql security definer
-set search_path = public, extensions as $$
-declare me uuid := _me(p_token);
-begin
-  if not exists (
-    select 1 from messages m
-      join conversations c on c.id = m.conversation_id
-     where m.id = p_message and m.author_id <> me
-       and (c.sender_id = me or c.recipient_id = me)
-  ) then
-    raise exception 'PESAN_TIDAK_ADA';
-  end if;
-
-  insert into reports(message_id, reporter_id, reason)
-  values (p_message, me, left(nullif(trim(coalesce(p_reason, '')), ''), 200))
-  on conflict do nothing;
-
-  return json_build_object('ok', true);
-end $$;
-
 -- ---------------------------------------------------------------------
 --  FUNGSI UNTUK ADMIN
 -- ---------------------------------------------------------------------
@@ -587,8 +560,7 @@ begin
     'stats', json_build_object(
       'students',      (select count(*) from students where not is_admin),
       'conversations', (select count(*) from conversations),
-      'messages',      (select count(*) from messages),
-      'reports',       (select count(*) from reports)
+      'messages',      (select count(*) from messages)
     ),
     'students', coalesce((
       select json_agg(json_build_object(
@@ -596,25 +568,6 @@ begin
                'pending', s.must_change
              ) order by s.name)
         from students s where not s.is_admin
-    ), '[]'::json),
-    'reports', coalesce((
-      select json_agg(json_build_object(
-               'id', r.id,
-               'created_at', r.created_at,
-               'reason', r.reason,
-               'message_id', m.id,
-               'body', m.body,
-               'author', a.name,
-               'to_name', (select z.name from students z
-                            where z.id = case when m.author_id = c.sender_id
-                                              then c.recipient_id else c.sender_id end),
-               'reporter', rp.name
-             ) order by r.created_at desc)
-        from reports r
-        join messages m on m.id = r.message_id
-        join conversations c on c.id = m.conversation_id
-        join students a on a.id = m.author_id
-        join students rp on rp.id = r.reporter_id
     ), '[]'::json)
   );
 end $$;
@@ -713,15 +666,6 @@ begin
   return json_build_object('ok', true);
 end $$;
 
-create or replace function public.admin_dismiss_report(p_token uuid, p_report bigint)
-returns json language plpgsql security definer
-set search_path = public, extensions as $$
-begin
-  perform _admin(p_token);
-  delete from reports where id = p_report;
-  return json_build_object('ok', true);
-end $$;
-
 -- Membuat akun admin pertama. HANYA dari SQL Editor.
 -- Pemakaian:  select public.bootstrap_admin('PASSWORD-ADMIN-KAMU');
 create or replace function public.bootstrap_admin(p_password text)
@@ -761,14 +705,12 @@ grant execute on function public.app_start(uuid, uuid, text)            to anon,
 grant execute on function public.app_post(uuid, uuid, text)             to anon, authenticated;
 grant execute on function public.app_inbox(uuid)                        to anon, authenticated;
 grant execute on function public.app_thread(uuid, uuid, bigint)         to anon, authenticated;
-grant execute on function public.app_report(uuid, bigint, text)         to anon, authenticated;
 grant execute on function public.admin_overview(uuid)                   to anon, authenticated;
 grant execute on function public.admin_add_students(uuid, text[])       to anon, authenticated;
 grant execute on function public.admin_start_reset(uuid, uuid)          to anon, authenticated;
 grant execute on function public.admin_reset_status(uuid, text)         to anon, authenticated;
 grant execute on function public.admin_delete_student(uuid, uuid)       to anon, authenticated;
 grant execute on function public.admin_delete_message(uuid, bigint)     to anon, authenticated;
-grant execute on function public.admin_dismiss_report(uuid, bigint)     to anon, authenticated;
 
 notify pgrst, 'reload schema';
 

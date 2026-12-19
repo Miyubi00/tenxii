@@ -12,7 +12,7 @@ export function logout(expired = false): void {
   state.inboxFilter = "all";
   state.inboxQuery = "";
   store.del(LS_TOKEN);
-  document.title = "Surat Kaleng";
+  document.title = "AnonTalk";
   views.login(expired ? "Sesi habis, silakan login lagi." : undefined);
 }
 

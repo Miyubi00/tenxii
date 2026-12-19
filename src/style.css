@@ -1,4 +1,4 @@
-/* Surat Kaleng: ringan. Tanpa font eksternal, tanpa blur, tanpa animasi berat. */
+/* AnonTalk: ringan. Tanpa font eksternal, tanpa blur, tanpa animasi berat. */
 :root{
   --ink:#1c1b33;
   --soft:#5d5a80;
@@ -228,7 +228,6 @@ h1,h2,h3{font-weight:800;line-height:1.15}
 .bubble.theirs{align-self:flex-start;background:#fff;border-bottom-left-radius:6px}
 .bubble .time{display:flex;align-items:center;gap:6px;font-size:.7rem;opacity:.85;margin-top:4px;font-weight:800;white-space:normal}
 .bubble.mine .time{justify-content:flex-end}
-.rep{font-size:.7rem;text-decoration:underline;font-weight:800;padding:0}
 .composer{display:flex;gap:10px;align-items:flex-end;padding:10px 0 calc(14px + env(safe-area-inset-bottom));background:var(--paper)}
 .composer textarea{flex:1;min-height:50px;max-height:120px;resize:none;padding:12px 14px;border:3px solid var(--ink);border-radius:18px;background:#fff;outline:none;font-weight:700}
 .composer .send{width:54px;height:50px;padding:0;flex:none}
@@ -295,8 +294,6 @@ h1,h2,h3{font-weight:800;line-height:1.15}
 .srow .acts{display:flex;gap:6px}
 .chip{display:inline-block;font-size:.66rem;padding:1px 8px;border-radius:99px;border:2px solid var(--ink);color:var(--ink);margin-left:4px}
 .chip.wait{background:var(--yellow)}.chip.ok{background:var(--mint)}
-.report{background:#fff;border:3px solid var(--red);border-radius:16px;padding:12px;margin-bottom:10px;overflow-wrap:anywhere}
-.report q{display:block;margin:6px 0;font-weight:800}
 
 @media (max-width:480px){
   .only-wide{display:none}
@@ -315,7 +312,6 @@ h1,h2,h3{font-weight:800;line-height:1.15}
   .srow .meta{min-width:0;overflow-wrap:anywhere}
   .srow .acts{width:100%}
   .srow .acts .btn{flex:1}
-  .report .actions .btn{flex:1;min-width:0;padding-left:6px;padding-right:6px}
   .tablewrap{overflow-x:visible}
   .table,.table tbody,.table tr,.table td{display:block}
   .table thead{display:none}

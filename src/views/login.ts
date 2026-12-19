@@ -11,7 +11,7 @@ const LOGIN_TOUR: TourStep[] = [
   {
     icon: "mail",
     title: "Kenalan dulu, yuk",
-    body: "Surat Kaleng tempat kirim pesan anonim ke teman sekelas. Nggak ada yang tahu siapa pengirimnya.",
+    body: "AnonTalk tempat kirim pesan anonim ke teman sekelas. Nggak ada yang tahu siapa pengirimnya.",
   },
   {
     target: '[data-tour="login-fields"]',
@@ -37,7 +37,7 @@ export function brand(subtitle: string): HTMLElement {
     "div",
     { class: "logo" },
     h("div", { class: "mark" }, icon("mail")),
-    h("h1", null, "Surat Kaleng"),
+    h("h1", null, "AnonTalk"),
     h("p", null, subtitle),
   );
 }

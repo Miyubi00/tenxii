@@ -93,7 +93,7 @@ export function viewHome(): void {
     tabInbox.querySelector(".dot")?.remove();
     const unread = (inbox ?? []).reduce((a, c) => a + Number(c.unread || 0), 0);
     if (unread > 0) tabInbox.append(h("span", { class: "dot" }, unread > 99 ? "99+" : unread));
-    document.title = unread > 0 ? `(${unread}) Surat Kaleng` : "Surat Kaleng";
+    document.title = unread > 0 ? `(${unread}) AnonTalk` : "AnonTalk";
   }
 
   function selectFilter(k: KindFilter): void {

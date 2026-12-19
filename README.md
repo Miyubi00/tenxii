@@ -1,4 +1,4 @@
-# Surat Kaleng: pesan anonim 2 arah untuk satu kelas
+# AnonTalk: pesan anonim 2 arah untuk satu kelas
 
 Website ringan (TypeScript + Vite, tanpa framework) dengan Supabase sebagai backend. Gratis: Supabase free plan + hosting statis (Netlify / Cloudflare Pages / Vercel / GitHub Pages).
 
@@ -59,10 +59,10 @@ Folder `dist/` sudah ikut di zip. Kalau tidak mau memasang Node.js, cukup isi `d
 - Reset QR: token acak 128-bit, sekali pakai, hanya hash-nya disimpan di database. Berlaku 3 menit untuk di-scan. Setelah di-scan, hanya perangkat yang men-scan yang bisa melanjutkan (scan kedua dari perangkat lain ditolak) dan ada waktu 5 menit untuk mengetik password baru. Tautan memakai bagian `#` sehingga tidak ikut terkirim ke server hosting.
 - Password lama tidak berubah sampai siswa benar-benar menyimpan password baru. Setelah reset, semua sesi lama siswa itu otomatis keluar.
 - Database terkunci (RLS). Browser hanya bisa memanggil fungsi yang tidak pernah mengembalikan identitas pengirim ke penerima.
-- Batas 15 pesan per menit per siswa, maksimal 1000 karakter per pesan, tombol **Laporkan** di tiap pesan masuk.
+- Batas 15 pesan per menit per siswa, maksimal 1000 karakter per pesan.
 
 ### Soal anonimitas (jujur ya)
-Anonim di antara siswa, bukan terhadap pemilik project. Database menyimpan siapa mengirim ke siapa, jadi siapa pun yang punya akses dashboard Supabase (yaitu kamu) secara teknis bisa melihatnya lewat Table Editor. Sebaiknya jangan dibuka demi kepercayaan teman sekelas. Panel admin di website hanya menampilkan pesan yang dilaporkan beserta nama penulis dan penerimanya, agar bisa ditindak.
+Anonim di antara siswa, bukan terhadap pemilik project. Database menyimpan siapa mengirim ke siapa, jadi siapa pun yang punya akses dashboard Supabase (yaitu kamu) secara teknis bisa melihatnya lewat Table Editor. Sebaiknya jangan dibuka demi kepercayaan teman sekelas.
 
 ## Ringan dan kuat untuk 35-40 siswa
 - **Halaman pertama ±15 KB** (gzip). Tanpa font eksternal, tanpa animasi berat. Library QR (±4 KB) hanya diunduh di panel admin.

@@ -1,5 +1,5 @@
 import { call, errMsg } from "../api";
-import { avatar, btn, confirmDialog, emptyState, h, loader, mount, setChildren, stopPoll, timeAgo, toast } from "../dom";
+import { avatar, btn, confirmDialog, emptyState, h, loader, mount, setChildren, stopPoll, toast } from "../dom";
 import { icon } from "../icons";
 import { state } from "../state";
 import { TOUR_KEYS, tourOnce, type TourStep } from "../tour";
@@ -11,7 +11,7 @@ const ADMIN_TOUR: TourStep[] = [
     target: '[data-tour="admin-stats"]',
     icon: "users",
     title: "Ringkasan kelas",
-    body: "Pantau jumlah siswa, percakapan, pesan, dan laporan yang masuk.",
+    body: "Pantau jumlah siswa, percakapan, dan pesan.",
   },
   {
     target: '[data-tour="admin-add"]',
@@ -38,7 +38,7 @@ function copy(text: string): void {
 function downloadCsv(rows: Cred[]): void {
   const esc = (s: string) => `"${s.replace(/"/g, '""')}"`;
   const csv = "Nama,Username,Password awal\n" + rows.map((r) => [esc(r.name), r.username, r.password].join(",")).join("\n");
-  const a = h("a", { href: URL.createObjectURL(new Blob([csv], { type: "text/csv" })), download: "akun-surat-kaleng.csv" });
+  const a = h("a", { href: URL.createObjectURL(new Blob([csv], { type: "text/csv" })), download: "akun-anontalk.csv" });
   document.body.append(a);
   a.click();
   a.remove();
@@ -87,7 +87,7 @@ function showCreds(rows: Cred[]): void {
     h(
       "div",
       { class: "actions wrap" },
-      btn("Salin semua", { cls: "blue small grow", icon: "copy", onclick: () => copy(`Surat Kaleng: ${url}\n\n${text}`) }),
+      btn("Salin semua", { cls: "blue small grow", icon: "copy", onclick: () => copy(`AnonTalk: ${url}\n\n${text}`) }),
       btn("Unduh CSV", { cls: "mint small grow", icon: "download", onclick: () => downloadCsv(rows) }),
       btn("Tutup", { cls: "ghost small grow", icon: "x", onclick: () => m.close() }),
     ),
@@ -275,39 +275,6 @@ export async function viewAdmin(): Promise<void> {
 
     const stat = (n: number, label: string) => h("div", { class: "stat" }, h("b", null, n), label);
 
-    const reports = d.reports.length
-      ? h(
-          "div",
-          { class: "section" },
-          h("h3", null, `Laporan pesan (${d.reports.length})`),
-          d.reports.map((r) =>
-            h(
-              "div",
-              { class: "report" },
-              h("small", { class: "muted" }, `Dilaporkan ${r.reporter}, ${timeAgo(r.created_at)} lalu`),
-              h("q", null, r.body),
-              h("small", { class: "muted" }, `Penulis: ${r.author} → ${r.to_name}`),
-              h(
-                "div",
-                { class: "actions wrap" },
-                btn("Hapus pesan", {
-                  cls: "red small", icon: "trash",
-                  onclick: async () => {
-                    const yes = await confirmDialog("Pesan ini akan dihapus dari percakapan.", {
-                      title: "Hapus pesan?",
-                      ok: "Hapus",
-                      danger: true,
-                    });
-                    if (yes) await act(() => call("admin_delete_message", { p_message: r.message_id }), "Pesan dihapus");
-                  },
-                }),
-                btn("Abaikan", { cls: "ghost small", icon: "x", onclick: () => void act(() => call("admin_dismiss_report", { p_report: r.id })) }),
-              ),
-            ),
-          ),
-        )
-      : null;
-
     const search = h("input", {
       class: "input", type: "search", placeholder: "Cari siswa", "aria-label": "Cari siswa",
       "data-tour": "admin-search",
@@ -316,8 +283,7 @@ export async function viewAdmin(): Promise<void> {
 
     setChildren(
       body,
-      h("div", { class: "stats", "data-tour": "admin-stats" }, stat(d.stats.students, "Siswa"), stat(d.stats.conversations, "Percakapan"), stat(d.stats.messages, "Pesan"), stat(d.stats.reports, "Laporan")),
-      reports,
+      h("div", { class: "stats", "data-tour": "admin-stats" }, stat(d.stats.students, "Siswa"), stat(d.stats.conversations, "Percakapan"), stat(d.stats.messages, "Pesan")),
       h(
         "div",
         { class: "section card", "data-tour": "admin-add" },
