@@ -55,7 +55,7 @@ Folder `dist/` sudah ikut di zip. Kalau tidak mau memasang Node.js, cukup isi `d
 ## Keamanan
 - Password disimpan sebagai hash bcrypt. Admin tidak bisa melihatnya.
 - Login dibatasi 8 kali salah per 10 menit per username.
-- Satu akun hanya bisa login di satu perangkat. Kalau sesi masih aktif, login dari perangkat lain ditolak dan perangkat itu diberi peringatan untuk minta admin reset password (QR) agar sesi lama terputus.
+- Satu akun hanya bisa login di satu perangkat. Sesi dianggap aktif jika aplikasi terlihat dalam 3 menit terakhir. Kalau perangkat lain masih aktif, login ditolak; kalau sesi sudah diam selama 3 menit, login baru otomatis menggantikan perangkat lama.
 - Reset QR: token acak 128-bit, sekali pakai, hanya hash-nya disimpan di database. Berlaku 3 menit untuk di-scan. Setelah di-scan, hanya perangkat yang men-scan yang bisa melanjutkan (scan kedua dari perangkat lain ditolak) dan ada waktu 5 menit untuk mengetik password baru. Tautan memakai bagian `#` sehingga tidak ikut terkirim ke server hosting.
 - Password lama tidak berubah sampai siswa benar-benar menyimpan password baru. Setelah reset, semua sesi lama siswa itu otomatis keluar.
 - Database terkunci (RLS). Browser hanya bisa memanggil fungsi yang tidak pernah mengembalikan identitas pengirim ke penerima.

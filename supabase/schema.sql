@@ -61,6 +61,7 @@ create table if not exists public.sessions (
   created_at timestamptz not null default now(),
   expires_at timestamptz not null default now() + interval '14 days'
 );
+alter table public.sessions add column if not exists last_seen timestamptz not null default now();
 create index if not exists sessions_expires_idx on public.sessions(expires_at);
 drop index if exists public.sessions_student_idx;
 
@@ -202,6 +203,10 @@ begin
     from sessions x join students s on s.id = x.student_id
    where x.token = p_token and x.expires_at > now();
   if v is null then raise exception 'SESI_HABIS'; end if;
+
+  update sessions set last_seen = now()
+   where token = p_token and last_seen < now() - interval '1 minute';
+
   if mc and not p_pending then raise exception 'WAJIB_GANTI_PASSWORD'; end if;
   return v;
 end $$;
@@ -280,12 +285,14 @@ begin
   delete from login_attempts where username = v_user;
   delete from sessions where expires_at < now();
 
-  -- Satu akun hanya boleh aktif di satu perangkat. Sesi lama harus diputus
-  -- lewat reset password admin (QR) agar perangkat baru bisa login.
-  if exists (select 1 from sessions where student_id = s.id) then
+  -- Masih dipakai di perangkat lain (terlihat dalam 3 menit terakhir): tolak.
+  if exists (select 1 from sessions
+              where student_id = s.id and last_seen > now() - interval '3 minutes') then
     return json_build_object('ok', false, 'error', 'AKUN_SEDANG_AKTIF');
   end if;
 
+  -- Sesi lama yang sudah diam diganti oleh perangkat yang baru login.
+  delete from sessions where student_id = s.id;
   insert into sessions(student_id) values (s.id) returning token into v_token;
 
   return json_build_object(
