@@ -1,3 +1,4 @@
+import { reportNet } from "./net";
 import { state } from "./state";
 import type { AppConfig } from "./types";
 
@@ -27,6 +28,7 @@ export const ERR: Record<string, string> = {
   PESAN_TIDAK_ADA: "Pesan tidak ditemukan.",
   PUSH_ENDPOINT_TIDAK_VALID: "Browser ini tidak memberi alamat notifikasi yang valid.",
   PUSH_KUNCI_TIDAK_VALID: "Kunci notifikasi tidak valid. Coba ulangi lagi.",
+  REAKSI_TIDAK_VALID: "Reaksi tidak valid.",
 };
 
 export const cfg: Partial<AppConfig> = window.APP_CONFIG ?? {};
@@ -63,8 +65,10 @@ export async function rpc<T>(name: string, args: Record<string, unknown> = {}): 
       body: JSON.stringify(args),
     });
   } catch {
+    reportNet(false);
     throw new ApiError("Tidak ada koneksi internet.", "OFFLINE");
   }
+  reportNet(true);
 
   let data: unknown = null;
   try { data = await res.json(); } catch { /* body kosong */ }

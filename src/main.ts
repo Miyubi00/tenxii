@@ -1,6 +1,8 @@
 import "./style.css";
 import { ApiError, call, errMsg, hooks, isConfigured } from "./api";
 import { btn, h, mount } from "./dom";
+import { applyDataEpoch } from "./epoch";
+import { initNetBar } from "./netbar";
 import { connectRealtime, disconnectRealtime, setRealtimeHandler } from "./realtime";
 import { initPush, syncPushSubscription } from "./push";
 import { LS_TOKEN, state, store, views } from "./state";
@@ -193,6 +195,8 @@ async function init(): Promise<void> {
     return;
   }
 
+  applyDataEpoch(); // database di-reset? bersihkan catatan lokal lama (sekali)
+  initNetBar();
   initPush((convId) => {
     if (convId) views.chat(convId);
     else views.home();

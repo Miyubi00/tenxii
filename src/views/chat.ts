@@ -1,11 +1,13 @@
 import { call, cfg, errMsg } from "../api";
-import { avatar, btn, clock, h, mount, poll, setChildren, stopPoll, toast, type Poller } from "../dom";
+import { avatar, btn, clock, h, mount, poll, setChildren, skeletonBubbles, stopPoll, toast, type Poller } from "../dom";
+import { clearDraft, loadDraft, loadOutbox, saveDraft, saveOutbox } from "../draft";
 import { icon } from "../icons";
+import { maybeAskPush } from "../push";
 import { setRealtimeHandler } from "../realtime";
 import { openShareSheet } from "../share";
-import { state, views } from "../state";
+import { state, store, views } from "../state";
 import { TOUR_KEYS, startTour, tourOnce, type TourStep } from "../tour";
-import type { ConvKind, Message, Thread } from "../types";
+import type { ConvKind, Message, ReactKind, ReactionRow, Thread } from "../types";
 
 /** Tur singkat saat pertama kali membuka chat; isi kolom balas menyesuaikan jenis percakapan. */
 function chatTour(kind: ConvKind): TourStep[] {
@@ -34,6 +36,16 @@ function chatTour(kind: ConvKind): TourStep[] {
   ];
 }
 
+/** Tur cara memberi reaksi; muncul sekali, setelah ada minimal satu pesan. */
+const REACT_TOUR: TourStep[] = [
+  {
+    icon: "heart",
+    target: '[data-tour="chat-bubble"]',
+    title: "Beri reaksi ke pesan",
+    body: "Sentuh gelembung chat, lalu pilih ❤️ 😂 😮 atau 👍. Sentuh reaksi yang sama sekali lagi buat membatalkan. Lawan bicaramu cuma lihat emojinya, tetap anonim.",
+  },
+];
+
 /** Tur cara membuat gambar story; muncul saat pertama kali masuk mode pilih pesan. */
 const SELECT_TOUR: TourStep[] = [
   {
@@ -60,6 +72,45 @@ const SELECT_TOUR: TourStep[] = [
  * (p_after = id pesan terakhir) dan jeda polling melebar bila sepi.
  */
 const MAX_MSGS = 150;
+
+const EMOJI: Record<ReactKind, string> = { heart: "❤️", laugh: "😂", wow: "😮", like: "👍" };
+const KIND_LABEL: Record<ReactKind, string> = { heart: "Suka", laugh: "Lucu", wow: "Kaget", like: "Jempol" };
+const KINDS: ReactKind[] = ["heart", "laugh", "wow", "like"];
+
+/** Pesan yang sedang / gagal dikirim (tampil langsung sebelum server menjawab). */
+interface Pending {
+  text: string;
+  el: HTMLElement;
+  st: HTMLElement;
+  fail: HTMLElement;
+  at: number; // waktu dibuat (ms), dipakai outbox
+  baseId: number; // id pesan terakhir saat dibuat, untuk mengecek apakah ternyata sudah masuk
+  tried: boolean;
+  failed: boolean;
+}
+
+interface Rx {
+  mine: ReactKind | null;
+  theirs: ReactKind | null;
+}
+
+const reduceMotion = (): boolean => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+function withTimeout<T>(pr: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = window.setTimeout(() => reject(new Error("TIMEOUT")), ms);
+    pr.then(
+      (v) => {
+        window.clearTimeout(t);
+        resolve(v);
+      },
+      (e) => {
+        window.clearTimeout(t);
+        reject(e);
+      },
+    );
+  });
+}
 
 export async function viewChat(convId: string): Promise<void> {
   stopPoll();
@@ -90,8 +141,22 @@ export async function viewChat(convId: string): Promise<void> {
   let favorite = false;
   let favPending = false;
   let favSeq = 0;
+  // kirim pesan
+  let sending = false;
+  let lastSendAt = 0;
+  let askedPush = false;
+  const pendings = new Set<Pending>();
+  // tombol "pesan baru"
+  let unseen = 0;
+  // reaksi emoji
+  const rx = new Map<number, Rx>();
+  const rxBusy = new Set<number>();
+  let picker: HTMLElement | null = null;
+  let pickerFor = 0;
 
   const msgs = h("div", { class: "msgs" });
+  const skel = skeletonBubbles();
+  msgs.append(skel);
   const whoName = h("b", null, "…");
   const whoSub = h("small", null, "");
   const whoAv = h("div", { class: "who-av" });
@@ -121,41 +186,31 @@ export async function viewChat(convId: string): Promise<void> {
   const top = h("div", { class: "topbar" }, back, h("div", { class: "who" }, whoAv, h("div", { class: "who-t" }, whoName, whoSub)), favBtn, shareBtn);
 
   const ta = h("textarea", { rows: 1, maxlength: 1000, placeholder: "Tulis balasan…", "aria-label": "Tulis pesan" });
-  const send = h("button", { class: "btn pink send", type: "submit", "aria-label": "Kirim pesan" }, icon("send"));
+  const counter = h("span", { class: "cc hidden", "aria-hidden": "true" });
+  const send = h("button", { class: "btn pink send", type: "submit", "aria-label": "Kirim pesan", disabled: true }, icon("send"));
   const composer = h(
     "form",
     {
       class: "composer",
       "data-tour": "chat-compose",
-      onsubmit: async (e: Event) => {
+      onsubmit: (e: Event) => {
         e.preventDefault();
-        const text = ta.value.trim();
-        if (!text) return;
-        send.disabled = true;
-        try {
-          await call("app_post", { p_conv: convId, p_body: text });
-          ta.value = "";
-          ta.style.height = "";
-          await load();
-        } catch (ex) {
-          toast(errMsg(ex), "bad");
-        }
-        send.disabled = false;
-        ta.focus();
+        submitMessage();
       },
     },
-    ta,
+    h("div", { class: "compose-field" }, ta, counter),
     send,
   );
   ta.addEventListener("input", () => {
-    ta.style.height = "auto";
-    ta.style.height = Math.min(ta.scrollHeight, 120) + "px";
+    autosize();
+    saveDraft(convId, ta.value);
+    syncSend();
   });
   // Di desktop: Enter kirim, Shift+Enter baris baru. Di HP Enter tetap baris baru.
   ta.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && window.matchMedia("(hover:hover)").matches) {
       e.preventDefault();
-      composer.requestSubmit();
+      if (!e.repeat) composer.requestSubmit(); // tahan Enter tidak boleh mengirim berulang
     }
   });
 
@@ -181,8 +236,203 @@ export async function viewChat(convId: string): Promise<void> {
     btn("Batal", { cls: "ghost small", onclick: () => exitSelect() }),
     makeBtn,
   );
-  const chatEl = h("div", { class: "chat" }, top, msgs, composer, selbar);
+  const newLabel = h("span", null, "Pesan baru");
+  const newBtn = h(
+    "button",
+    { class: "newbtn hidden", type: "button", "aria-live": "polite", onclick: () => toBottom(true) },
+    icon("arrowDown"),
+    newLabel,
+  );
+  const msgwrap = h("div", { class: "msgwrap" }, msgs, newBtn);
+  const chatEl = h("div", { class: "chat" }, top, msgwrap, composer, selbar);
   mount(chatEl);
+
+  // draf ketikan yang tersimpan dari kunjungan sebelumnya
+  ta.value = loadDraft(convId);
+  if (ta.value) autosize();
+  syncSend();
+
+  msgs.addEventListener(
+    "scroll",
+    () => {
+      closePicker();
+      if (unseen > 0 && nearBottom()) {
+        unseen = 0;
+        syncUnseen();
+      }
+    },
+    { passive: true },
+  );
+
+  // ---------- kirim pesan ----------
+  function autosize(): void {
+    ta.style.height = "auto";
+    // box-sizing border-box: tambahkan tebal border, kalau tidak isi selalu "kelebihan" 2px dan muncul scrollbar
+    const border = ta.offsetHeight - ta.clientHeight;
+    ta.style.height = Math.min(ta.scrollHeight + border, 120) + "px";
+  }
+
+  function syncSend(): void {
+    const len = ta.value.length;
+    const wasBusy = send.classList.contains("busy");
+    send.disabled = sending || ta.value.trim().length === 0;
+    send.classList.toggle("busy", sending);
+    send.setAttribute("aria-busy", String(sending));
+    if (wasBusy !== sending) {
+      send.replaceChildren(sending ? h("span", { class: "btn-spin", "aria-hidden": "true" }) : icon("send"));
+    }
+    const showCount = len >= 800;
+    counter.classList.toggle("hidden", !showCount);
+    counter.classList.toggle("warn", len >= 950);
+    counter.textContent = len + "/1000";
+    ta.classList.toggle("has-count", showCount);
+  }
+
+  function submitMessage(): void {
+    const text = ta.value.trim();
+    if (!text || text.length > 1000) return;
+    // Anti-spam: satu pesan dalam perjalanan pada satu waktu (penting saat koneksi lag).
+    if (sending || Date.now() - lastSendAt < 400) return;
+    const p = addPending(text);
+    ta.value = "";
+    clearDraft(convId);
+    autosize();
+    syncSend();
+    ta.focus();
+    void deliver(p);
+  }
+
+  function addPending(text: string, at = Date.now()): Pending {
+    const st = h("span", { class: "pst" }, "Mengirim…");
+    const fail = h("div", { class: "pfail hidden" });
+    const el = h("div", { class: "bubble mine pending" }, text, h("div", { class: "time" }, clock(new Date(at).toISOString()), st), fail);
+    const p: Pending = { text, el, st, fail, at, baseId: lastId, tried: false, failed: false };
+    pendings.add(p);
+    syncOutbox();
+    msgs.append(el);
+    paintReceipts();
+    toBottom(true);
+    return p;
+  }
+
+  function setPendingState(p: Pending, mode: "sending" | "failed", err = ""): void {
+    p.failed = mode === "failed";
+    p.el.classList.toggle("pending", mode === "sending");
+    p.el.classList.toggle("failed", mode === "failed");
+    if (mode === "sending") {
+      p.st.textContent = "Mengirim…";
+      p.fail.classList.add("hidden");
+      p.fail.replaceChildren();
+      return;
+    }
+    p.st.textContent = "Belum terkirim";
+    p.fail.classList.remove("hidden");
+    p.fail.replaceChildren(
+      h("div", { class: "pfail-msg", role: "alert" }, err || "Gagal mengirim."),
+      h(
+        "div",
+        { class: "pfail-acts" },
+        btn("Coba lagi", { cls: "small pink", icon: "refresh", onclick: () => retry(p) }),
+        btn("Hapus", { cls: "small ghost", icon: "trash", onclick: () => discard(p) }),
+      ),
+    );
+  }
+
+  /** Apakah pesan ini ternyata sudah masuk ke server (mis. balasan hilang saat sinyal jelek)? */
+  function landed(p: Pending): boolean {
+    return all.some((m) => m.mine && m.id > p.baseId && m.body === p.text);
+  }
+
+  /** Simpan semua pesan yang belum pasti terkirim, supaya selamat dari muat ulang halaman. */
+  function syncOutbox(): void {
+    saveOutbox(convId, [...pendings].map((p) => ({ t: p.text, at: p.at })));
+  }
+
+  /** Pulihkan pesan yang belum sempat terkirim sebelum halaman dimuat ulang. */
+  function restoreOutbox(): void {
+    for (const o of loadOutbox(convId)) {
+      // sudah ternyata masuk ke server? jangan ditampilkan lagi
+      if (all.some((m) => m.mine && m.body === o.t && Date.parse(m.created_at) >= o.at - 5000)) continue;
+      const p = addPending(o.t, o.at);
+      p.tried = true; // percobaan berikutnya mengecek dulu supaya tidak dobel
+      setPendingState(p, "failed", "Belum terkirim sebelum halaman dimuat ulang.");
+    }
+    syncOutbox();
+  }
+
+  function settle(p: Pending): void {
+    p.el.remove();
+    pendings.delete(p);
+    syncOutbox();
+    paintReceipts();
+    if (nearBottom()) toBottom(false);
+  }
+
+  async function deliver(p: Pending): Promise<void> {
+    sending = true;
+    setPendingState(p, "sending");
+    syncSend();
+    try {
+      if (p.tried) {
+        // Percobaan sebelumnya mungkin sebenarnya berhasil; cek dulu supaya tidak dobel.
+        await load().catch(() => undefined);
+        if (landed(p)) return settle(p);
+      }
+      p.tried = true;
+      await withTimeout(call("app_post", { p_conv: convId, p_body: p.text }), 20000);
+      await load().catch(() => undefined);
+      settle(p);
+      if (!askedPush) {
+        askedPush = true;
+        window.setTimeout(() => void maybeAskPush(), 1500);
+      }
+    } catch (ex) {
+      const slow = ex instanceof Error && ex.message === "TIMEOUT";
+      setPendingState(p, "failed", slow ? "Koneksi lambat, belum ada konfirmasi dari server." : errMsg(ex));
+    } finally {
+      sending = false;
+      lastSendAt = Date.now(); // jeda singkat dihitung sejak selesai, bukan sejak mulai
+      syncSend();
+    }
+  }
+
+  function retry(p: Pending): void {
+    if (sending) return void toast("Tunggu pesan sebelumnya selesai dulu");
+    void deliver(p);
+  }
+
+  function discard(p: Pending): void {
+    p.el.remove();
+    pendings.delete(p);
+    syncOutbox();
+    if (!ta.value.trim()) {
+      ta.value = p.text; // kembalikan ke kolom ketik supaya bisa diedit
+      saveDraft(convId, ta.value);
+      autosize();
+    }
+    syncSend();
+    paintReceipts();
+  }
+
+  // ---------- scroll & tombol pesan baru ----------
+  function nearBottom(): boolean {
+    return msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 140;
+  }
+
+  function syncUnseen(): void {
+    newLabel.textContent = unseen === 1 ? "1 pesan baru" : unseen + " pesan baru";
+    newBtn.classList.toggle("hidden", unseen === 0);
+  }
+
+  function toBottom(smooth = false): void {
+    const top = msgs.scrollHeight;
+    if (smooth && !reduceMotion()) msgs.scrollTo({ top, behavior: "smooth" });
+    else msgs.scrollTop = top;
+    if (unseen) {
+      unseen = 0;
+      syncUnseen();
+    }
+  }
 
   function paintFav(): void {
     const label = favorite ? "Hapus dari favorit" : "Tambah ke favorit";
@@ -221,6 +471,7 @@ export async function viewChat(convId: string): Promise<void> {
     }, 50);
   }
   const onLeave = (): void => {
+    closePicker();
     window.clearTimeout(reloadTimer);
     reloadTimer = undefined;
     window.removeEventListener("hashchange", onLeave);
@@ -236,7 +487,7 @@ export async function viewChat(convId: string): Promise<void> {
       return;
     }
     if (e.type === "resume") return scheduleLoad();
-    if ((e.type === "message" || e.type === "read") && e.conv === convId) scheduleLoad();
+    if ((e.type === "message" || e.type === "read" || e.type === "react") && e.conv === convId) scheduleLoad();
   });
 
   function mark(el: HTMLElement, id: number): void {
@@ -244,12 +495,17 @@ export async function viewChat(convId: string): Promise<void> {
     el.tabIndex = 0;
     el.setAttribute("role", "checkbox");
     el.setAttribute("aria-checked", String(on));
+    el.removeAttribute("aria-haspopup");
+    el.removeAttribute("title");
     el.classList.toggle("sel", on);
   }
+  /** Keadaan normal gelembung: bisa disentuh untuk memberi reaksi. */
   function unmark(el: HTMLElement): void {
-    el.removeAttribute("tabindex");
-    el.removeAttribute("role");
+    el.tabIndex = 0;
+    el.setAttribute("role", "button");
+    el.setAttribute("aria-haspopup", "true");
     el.removeAttribute("aria-checked");
+    el.title = "Ketuk untuk beri reaksi";
     el.classList.remove("sel");
   }
   function updateBar(): void {
@@ -265,6 +521,7 @@ export async function viewChat(convId: string): Promise<void> {
   }
   function enterSelect(): void {
     if (!meta || !all.length) return void toast("Belum ada pesan untuk dibagikan", "bad");
+    closePicker();
     selecting = true;
     picked.clear();
     chatEl.classList.add("selecting");
@@ -294,17 +551,163 @@ export async function viewChat(convId: string): Promise<void> {
     for (const el of bubbles.values()) unmark(el);
   }
   msgs.addEventListener("click", (e) => {
-    if (!selecting) return;
     const el = (e.target as HTMLElement).closest<HTMLElement>(".bubble");
-    if (el?.dataset.id) toggle(Number(el.dataset.id));
+    if (!el?.dataset.id) return; // gelembung "mengirim" belum punya id
+    const id = Number(el.dataset.id);
+    if (selecting) return toggle(id);
+    if (String(window.getSelection() ?? "").length > 0) return; // sedang menyeleksi teks buat disalin
+    if (picker && pickerFor === id) return closePicker();
+    openPicker(el, id);
   });
   msgs.addEventListener("keydown", (e) => {
-    if (!selecting || (e.key !== "Enter" && e.key !== " ")) return;
+    if (e.key !== "Enter" && e.key !== " ") return;
     const el = (e.target as HTMLElement).closest<HTMLElement>(".bubble");
     if (!el?.dataset.id) return;
     e.preventDefault();
-    toggle(Number(el.dataset.id));
+    const id = Number(el.dataset.id);
+    if (selecting) toggle(id);
+    else if (picker && pickerFor === id) closePicker();
+    else openPicker(el, id);
   });
+
+  // ---------- reaksi emoji ----------
+  function paintRx(id: number): void {
+    const el = bubbles.get(id);
+    if (!el) return;
+    el.querySelector(".rx")?.remove();
+    const r = rx.get(id);
+    const mine = r?.mine ?? null;
+    const theirs = r?.theirs ?? null;
+    el.classList.toggle("hasrx", Boolean(mine || theirs));
+    if (!mine && !theirs) return;
+    const parts: HTMLElement[] = [];
+    const said: string[] = [];
+    if (mine && theirs && mine === theirs) {
+      parts.push(h("span", { class: "rxi me" }, EMOJI[mine], h("i", null, "2")));
+      said.push("kamu dan lawan bicara: " + KIND_LABEL[mine]);
+    } else {
+      if (theirs) {
+        parts.push(h("span", { class: "rxi" }, EMOJI[theirs]));
+        said.push("lawan bicara: " + KIND_LABEL[theirs]);
+      }
+      if (mine) {
+        parts.push(h("span", { class: "rxi me" }, EMOJI[mine]));
+        said.push("kamu: " + KIND_LABEL[mine]);
+      }
+    }
+    el.append(h("div", { class: "rx", role: "img", "aria-label": "Reaksi, " + said.join("; ") }, ...parts));
+  }
+
+  function setMine(id: number, k: ReactKind | null): void {
+    const e = rx.get(id) ?? { mine: null, theirs: null };
+    e.mine = k;
+    if (!e.mine && !e.theirs) rx.delete(id);
+    else rx.set(id, e);
+  }
+
+  /** Samakan reaksi lokal dengan server. Mengembalikan id pesan yang berubah. */
+  function applyReactions(rows: ReactionRow[]): number[] {
+    const next = new Map<number, Rx>();
+    for (const r of rows) {
+      const e = next.get(r.m) ?? { mine: null, theirs: null };
+      if (r.mine) e.mine = r.k;
+      else e.theirs = r.k;
+      next.set(r.m, e);
+    }
+    const changed: number[] = [];
+    for (const id of new Set([...rx.keys(), ...next.keys()])) {
+      if (rxBusy.has(id)) continue; // sedang diubah dari sini: jangan ditimpa data lama
+      const a = rx.get(id);
+      const b = next.get(id);
+      if ((a?.mine ?? null) !== (b?.mine ?? null) || (a?.theirs ?? null) !== (b?.theirs ?? null)) {
+        changed.push(id);
+        if (b) rx.set(id, b);
+        else rx.delete(id);
+      }
+    }
+    return changed;
+  }
+
+  async function react(id: number, kind: ReactKind): Promise<void> {
+    if (rxBusy.has(id)) return;
+    const prev = rx.get(id)?.mine ?? null;
+    const next = prev === kind ? null : kind; // menyentuh reaksi yang sama = batal
+    rxBusy.add(id);
+    setMine(id, next);
+    paintRx(id);
+    try {
+      await call("app_react", { p_conv: convId, p_msg: id, p_kind: next ?? "" });
+    } catch (ex) {
+      setMine(id, prev);
+      paintRx(id);
+      toast(errMsg(ex), "bad");
+    } finally {
+      rxBusy.delete(id);
+      scheduleLoad();
+    }
+  }
+
+  function onPickerDown(e: Event): void {
+    const t = e.target as Node;
+    const host = pickerFor ? bubbles.get(pickerFor) : null;
+    if (picker?.contains(t) || host?.contains(t)) return; // sentuh gelembung yang sama ditangani click
+    closePicker();
+  }
+  function onPickerKey(e: KeyboardEvent): void {
+    if (e.key === "Escape") closePicker();
+  }
+  function closePicker(): void {
+    if (!picker) return;
+    picker.remove();
+    picker = null;
+    pickerFor = 0;
+    document.removeEventListener("pointerdown", onPickerDown, true);
+    document.removeEventListener("keydown", onPickerKey, true);
+  }
+
+  function openPicker(el: HTMLElement, id: number): void {
+    closePicker();
+    const cur = rx.get(id)?.mine ?? null;
+    const pk = h(
+      "div",
+      { class: "rxpick", role: "menu", "aria-label": "Pilih reaksi" },
+      ...KINDS.map((k) =>
+        h(
+          "button",
+          {
+            class: "rxbtn" + (cur === k ? " on" : ""),
+            type: "button",
+            role: "menuitem",
+            "aria-label": KIND_LABEL[k],
+            onclick: (e: Event) => {
+              e.stopPropagation();
+              closePicker();
+              void react(id, k);
+            },
+          },
+          EMOJI[k],
+        ),
+      ),
+    );
+    chatEl.append(pk);
+    picker = pk;
+    pickerFor = id;
+
+    const r = el.getBoundingClientRect();
+    const mr = msgs.getBoundingClientRect();
+    const pw = pk.offsetWidth;
+    const ph = pk.offsetHeight;
+    let left = el.classList.contains("mine") ? r.right - pw : r.left;
+    left = Math.max(8, Math.min(left, window.innerWidth - pw - 8));
+    let topPos = r.top - ph - 8;
+    if (topPos < mr.top + 4) topPos = r.bottom + 8;
+    topPos = Math.max(mr.top + 4, Math.min(topPos, mr.bottom - ph - 4));
+    pk.style.left = left + "px";
+    pk.style.top = topPos + "px";
+
+    document.addEventListener("pointerdown", onPickerDown, true);
+    document.addEventListener("keydown", onPickerKey, true);
+  }
 
   function bubble(m: Message): HTMLElement {
     const el = h(
@@ -315,12 +718,14 @@ export async function viewChat(convId: string): Promise<void> {
     );
     bubbles.set(m.id, el);
     if (selecting) mark(el, m.id);
+    else unmark(el);
+    paintRx(m.id);
     return el;
   }
 
   function paintReceipts(): boolean {
     const last = all[all.length - 1];
-    const seen = last !== undefined && last.mine && last.id <= peerRead;
+    const seen = pendings.size === 0 && last !== undefined && last.mine && last.id <= peerRead;
     const changed = receipt.classList.contains("hidden") === seen;
     receipt.classList.toggle("hidden", !seen);
     if (seen && msgs.lastElementChild !== receipt) msgs.append(receipt);
@@ -409,9 +814,13 @@ export async function viewChat(convId: string): Promise<void> {
 
     let changed = false;
     let stick = false;
-    const nearBottomAtStart = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 140;
+    const nearBottomAtStart = nearBottom();
+    const initial = first;
+    // reaksi dipasang sebelum gelembung baru dibuat supaya langsung tampil bersama pesannya
+    const rxIds = d.reactions ? applyReactions(d.reactions) : [];
     if (first) {
       first = false;
+      skel.remove();
       msgs.append(
         h(
           "div",
@@ -440,22 +849,45 @@ export async function viewChat(convId: string): Promise<void> {
         lastId = all[all.length - 1]!.id;
         stick = !hadAny || nearBottomAtStart || mineNew;
         if (stick) trimOld();
+        else {
+          unseen += fresh.filter((m) => !m.mine).length;
+          if (unseen > 0) syncUnseen();
+        }
         changed = true;
       }
     }
+    if (rxIds.length) {
+      for (const id of rxIds) paintRx(id);
+      changed = true;
+    }
+    // pesan yang kita kirim ternyata sudah masuk lewat polling/realtime: tidak perlu ditampilkan dobel
+    for (const p of [...pendings]) if (landed(p)) settle(p);
     if (d.peer_read > peerRead) {
       peerRead = d.peer_read;
       changed = true;
     }
     const receiptChanged = paintReceipts();
-    if (stick || (receiptChanged && nearBottomAtStart)) msgs.scrollTop = msgs.scrollHeight;
+    if (stick || ((receiptChanged || rxIds.length > 0) && nearBottomAtStart)) toBottom(!initial);
     return changed;
   }
 
   try {
     await load();
     const kind = (meta as { kind: ConvKind } | null)?.kind;
-    if (kind && state.view === "chat" && state.convId === convId) tourOnce(TOUR_KEYS.chat, chatTour(kind));
+    if (state.view === "chat" && state.convId === convId) {
+      restoreOutbox();
+      if (kind) {
+        const lastBubble = [...msgs.querySelectorAll<HTMLElement>(".bubble[data-id]")].pop();
+        lastBubble?.setAttribute("data-tour", "chat-bubble");
+        if (store.get(TOUR_KEYS.chat) !== "1") {
+          // pengguna baru: satu tur lengkap, sudah termasuk reaksi
+          if (lastBubble) store.set(TOUR_KEYS.react, "1");
+          tourOnce(TOUR_KEYS.chat, lastBubble ? [...chatTour(kind), ...REACT_TOUR] : chatTour(kind));
+        } else if (lastBubble) {
+          tourOnce(TOUR_KEYS.react, REACT_TOUR);
+        }
+      }
+    }
   } catch (e) {
     toast(errMsg(e), "bad");
   }

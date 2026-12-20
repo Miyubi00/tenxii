@@ -1,8 +1,9 @@
 import { call, errMsg } from "../api";
-import { avatar, btn, emptyState, h, loader, mount, poll, setChildren, stopPoll, timeAgo, toast, type Poller } from "../dom";
+import { avatar, btn, emptyState, h, mount, poll, setChildren, skeletonList, stopPoll, timeAgo, toast, type Poller } from "../dom";
+import { clearDraft, loadDraft, saveDraft } from "../draft";
 import { icon } from "../icons";
 import { setRealtimeHandler } from "../realtime";
-import { getPushState, openPushSheet, type PushState } from "../push";
+import { getPushState, maybeAskPush, openPushSheet, type PushState } from "../push";
 import { state, store, views } from "../state";
 import { TOUR_KEYS, tourOnce, type TourStep } from "../tour";
 import type { InboxItem, Student } from "../types";
@@ -306,7 +307,7 @@ export function viewHome(): void {
   function paintInbox(): void {
     paintTabs();
     if (state.tab !== "inbox") { toolsMounted = false; return; }
-    if (!inbox) { toolsMounted = false; return setChildren(body, loader()); }
+    if (!inbox) { toolsMounted = false; return setChildren(body, skeletonList(5)); }
     if (!inbox.length) {
       toolsMounted = false;
       return setChildren(
@@ -327,8 +328,16 @@ export function viewHome(): void {
     paintList();
   }
 
+  let askedIncoming = false;
   async function loadInbox(): Promise<boolean> {
     const fresh = await call<InboxItem[]>("app_inbox");
+    // Ada pesan anonim masuk = alasan yang pas buat menawarkan notifikasi (sekali per perangkat).
+    if (!askedIncoming && fresh.some((c) => c.kind === "in")) {
+      askedIncoming = true;
+      window.setTimeout(() => {
+        if (state.view === "home") void maybeAskPush();
+      }, 2500);
+    }
     const sig = (l: InboxItem[]) => JSON.stringify(l.map((c) => [c.id, c.last_message_at, c.unread]));
     const same = inbox !== null && sig(fresh) === sig(inbox);
     inbox = fresh;
@@ -378,7 +387,7 @@ export function viewHome(): void {
 }
 
 async function viewPick(body: HTMLElement): Promise<void> {
-  setChildren(body, loader());
+  setChildren(body, skeletonList(6));
   let list: Student[];
   try {
     list = await call<Student[]>("app_students");
@@ -476,23 +485,37 @@ async function viewPick(body: HTMLElement): Promise<void> {
 }
 
 function openCompose(s: Student): void {
+  const draftKey = "new_" + s.id;
   const ta = h("textarea", { class: "textarea", maxlength: 1000, placeholder: "Tulis pesan…", "aria-label": "Isi pesan" });
   const cnt = h("div", { class: "count" }, "0/1000");
-  ta.addEventListener("input", () => (cnt.textContent = ta.value.length + "/1000"));
+  ta.value = loadDraft(draftKey); // draf tersimpan kalau sheet tertutup sebelum terkirim
+  cnt.textContent = ta.value.length + "/1000";
+  ta.addEventListener("input", () => {
+    cnt.textContent = ta.value.length + "/1000";
+    saveDraft(draftKey, ta.value);
+  });
 
   const close = (): void => sheet.remove();
   const send = btn("Kirim", { cls: "pink grow", icon: "send" });
+  let sending = false;
   send.addEventListener("click", async () => {
+    if (sending) return; // jangan bisa di-spam saat koneksi lambat
     if (!ta.value.trim()) return toast("Pesan kosong", "bad");
+    sending = true;
     send.disabled = true;
+    ta.readOnly = true;
     try {
       const r = await call<{ conversation_id: string }>("app_start", { p_recipient: s.id, p_body: ta.value });
+      clearDraft(draftKey);
       close();
       toast("Terkirim", "good");
       views.chat(r.conversation_id);
+      window.setTimeout(() => void maybeAskPush(), 1800);
     } catch (e) {
       toast(errMsg(e), "bad");
       send.disabled = false;
+      ta.readOnly = false;
+      sending = false;
     }
   });
 

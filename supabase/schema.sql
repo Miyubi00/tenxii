@@ -124,6 +124,19 @@ create index if not exists messages_conv_idx on public.messages(conversation_id,
 create index if not exists messages_author_idx on public.messages(author_id, created_at);
 create index if not exists messages_unread_idx on public.messages(conversation_id) where read_at is null;
 
+-- Reaksi emoji: satu reaksi per siswa per pesan (heart, laugh, wow, like).
+-- Identitas siswa TIDAK PERNAH dikirim ke klien; klien hanya tahu "reaksi saya" dan "reaksi lawan bicara".
+create table if not exists public.message_reactions (
+  message_id bigint not null references public.messages(id) on delete cascade,
+  student_id uuid   not null references public.students(id) on delete cascade,
+  kind       text   not null check (kind in ('heart','laugh','wow','like')),
+  created_at timestamptz not null default now(),
+  primary key (message_id, student_id)
+);
+create index if not exists message_reactions_student_idx on public.message_reactions(student_id, created_at);
+alter table public.message_reactions enable row level security;
+revoke all on table public.message_reactions from anon, authenticated;
+
 drop table if exists public.reports cascade;
 
 -- Token reset password (dari QR). Hanya hash yang disimpan.
@@ -907,8 +920,87 @@ begin
                             where m.conversation_id = c.id and m.author_id = me
                               and m.read_at is not null), 0),
     'has_more', v_has_more,
-    'messages', v_msgs
+    'messages', v_msgs,
+    -- reaksi untuk percakapan ini; m = id pesan, k = jenis, mine = reaksi saya (tanpa identitas siapa pun)
+    'reactions', coalesce((
+      select json_agg(json_build_object('m', r.message_id, 'k', r.kind, 'mine', (r.student_id = me)))
+        from (
+          select x.message_id, x.kind, x.student_id
+            from message_reactions x
+            join messages mm on mm.id = x.message_id
+           where mm.conversation_id = c.id
+           order by x.message_id desc
+           limit 400
+        ) r
+    ), '[]'::json)
   );
+end $$;
+
+-- ---------------------------------------------------------------------
+--  REAKSI EMOJI
+-- ---------------------------------------------------------------------
+-- Sinyal kecil "react" ke kedua peserta percakapan (hanya ID percakapan).
+create or replace function public._notify_reaction()
+returns trigger language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  v_msg bigint;
+  c conversations%rowtype;
+begin
+  if TG_OP = 'DELETE' then v_msg := OLD.message_id; else v_msg := NEW.message_id; end if;
+  select cv.* into c
+    from messages m join conversations cv on cv.id = m.conversation_id
+   where m.id = v_msg;
+  if found then
+    perform _realtime_notify(c.sender_id, 'react', jsonb_build_object('conv', c.id));
+    perform _realtime_notify(c.recipient_id, 'react', jsonb_build_object('conv', c.id));
+  end if;
+  if TG_OP = 'DELETE' then return OLD; end if;
+  return NEW;
+exception when others then
+  if TG_OP = 'DELETE' then return OLD; end if;
+  return NEW;
+end $$;
+
+drop trigger if exists reactions_notify on public.message_reactions;
+create trigger reactions_notify
+  after insert or update or delete on public.message_reactions
+  for each row execute function public._notify_reaction();
+
+-- p_kind kosong = hapus reaksi saya. Selain itu: pasang / ganti reaksi saya.
+create or replace function public.app_react(p_token uuid, p_conv uuid, p_msg bigint, p_kind text)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  me uuid := _me(p_token);
+  c conversations%rowtype;
+  v_kind text := lower(trim(coalesce(p_kind, '')));
+begin
+  select * into c from conversations
+   where id = p_conv and (sender_id = me or recipient_id = me);
+  if not found then raise exception 'PERCAKAPAN_TIDAK_ADA'; end if;
+
+  if not exists (select 1 from messages where id = p_msg and conversation_id = c.id) then
+    raise exception 'PESAN_TIDAK_ADA';
+  end if;
+
+  if v_kind = '' then
+    delete from message_reactions where message_id = p_msg and student_id = me;
+    return json_build_object('ok', true);
+  end if;
+
+  if v_kind not in ('heart','laugh','wow','like') then raise exception 'REAKSI_TIDAK_VALID'; end if;
+
+  if (select count(*) from message_reactions
+       where student_id = me and created_at > now() - interval '1 minute') >= 60 then
+    raise exception 'TERLALU_CEPAT';
+  end if;
+
+  insert into message_reactions(message_id, student_id, kind)
+  values (p_msg, me, v_kind)
+  on conflict (message_id, student_id) do update set kind = excluded.kind, created_at = now();
+
+  return json_build_object('ok', true);
 end $$;
 
 -- ---------------------------------------------------------------------
@@ -1053,6 +1145,7 @@ revoke execute on function public._notify_message_insert()           from public
 revoke execute on function public._notify_message_read()             from public, anon, authenticated;
 revoke execute on function public._notify_session_end()              from public, anon, authenticated;
 revoke execute on function public._notify_message_push()             from public, anon, authenticated;
+revoke execute on function public._notify_reaction()                 from public, anon, authenticated;
 revoke execute on function public._realtime_session_ok()             from public;
 grant execute on function public._realtime_session_ok()              to anon, authenticated;
 
@@ -1068,6 +1161,7 @@ grant execute on function public.app_post(uuid, uuid, text)             to anon,
 grant execute on function public.app_inbox(uuid)                        to anon, authenticated;
 grant execute on function public.app_thread(uuid, uuid, bigint, bigint) to anon, authenticated;
 grant execute on function public.app_favorite(uuid, uuid, boolean)       to anon, authenticated;
+grant execute on function public.app_react(uuid, uuid, bigint, text)     to anon, authenticated;
 grant execute on function public.app_push_save(uuid, text, text, text)  to anon, authenticated;
 grant execute on function public.app_push_delete(uuid, text)            to anon, authenticated;
 grant execute on function public.admin_overview(uuid)                   to anon, authenticated;

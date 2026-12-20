@@ -1,5 +1,6 @@
 import { rpc } from "../api";
 import { avatar, btn, confirmDialog, h, stopPoll } from "../dom";
+import { clearAllDrafts } from "../draft";
 import { icon } from "../icons";
 import { detachPushOnLogout } from "../push";
 import { LS_TOKEN, state, store, views } from "../state";
@@ -14,6 +15,7 @@ export function logout(expired = false): void {
     });
   }
   stopPoll();
+  clearAllDrafts();
   state.token = null;
   state.me = null;
   state.inboxFilter = "all";

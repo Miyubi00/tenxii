@@ -134,3 +134,9 @@ supabase/schema.sql  database (baru + upgrade)
 | QR "kedaluwarsa" / "sudah pernah di-scan" | Minta admin menekan Reset lagi. Jangan scan dari aplikasi pemindai yang membuka tautan lalu berpindah browser |
 | Lupa password admin | Table Editor > `students` > hapus baris `admin`, lalu jalankan `bootstrap_admin` lagi |
 | Pesan tidak langsung muncul (baru upgrade) | Jalankan ulang `supabase/schema.sql` di SQL Editor, lalu muat ulang halaman. Selama Realtime belum tersambung, aplikasi tetap memakai polling fallback. |
+
+## Reset data uji coba (DATA_EPOCH)
+
+Setelah mengosongkan / me-reset database, ganti nilai `DATA_EPOCH` di `config.js` (mis. `"2"`, lalu `"3"`, atau `"2026-12-25-a"`) dan deploy ulang.
+Setiap perangkat yang membuka web dengan nomor baru akan otomatis menghapus catatan lokalnya (login, panduan/tour, draf, pesan tertunda) **satu kali saja**, lalu mulai dari awal seperti pengguna baru.
+Kosongkan `DATA_EPOCH` (`""`) kalau fitur ini tidak diperlukan. Tombol **?** di halaman utama tetap bisa dipakai pengguna untuk mengulang panduan sendiri.

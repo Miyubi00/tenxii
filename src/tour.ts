@@ -17,7 +17,15 @@ export const TOUR_KEYS = {
   admin: "sk_tour_admin_v1",
   chat: "sk_tour_chat_v2",
   select: "sk_tour_select_v1",
+  react: "sk_tour_react_v1",
+  pushAsk: "sk_pushask_v1",
 } as const;
+
+/** Hapus semua penanda "sudah dilihat" supaya panduan muncul lagi dari awal. */
+export function resetTours(): void {
+  endTour();
+  for (const k of Object.values(TOUR_KEYS)) store.del(k);
+}
 
 let endActive: (() => void) | null = null;
 

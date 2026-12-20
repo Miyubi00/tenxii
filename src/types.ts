@@ -3,6 +3,7 @@ export interface AppConfig {
   SUPABASE_KEY: string;
   CLASS_NAME?: string;
   VAPID_PUBLIC_KEY?: string;
+  DATA_EPOCH?: string;
 }
 
 declare global {
@@ -44,11 +45,21 @@ export interface Message {
   mine: boolean;
 }
 
+export type ReactKind = "heart" | "laugh" | "wow" | "like";
+
+/** Satu reaksi: m = id pesan, k = jenis, mine = true bila reaksi saya (tanpa identitas siapa pun). */
+export interface ReactionRow {
+  m: number;
+  k: ReactKind;
+  mine: boolean;
+}
+
 export interface Thread {
   conv: { id: string; kind: ConvKind; title: string; favorite: boolean };
   messages: Message[];
   peer_read: number;
   has_more?: boolean | null;
+  reactions?: ReactionRow[];
 }
 
 export interface LoginResult {

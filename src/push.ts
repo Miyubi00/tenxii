@@ -1,7 +1,8 @@
 import { call, cfg, errMsg, rpc } from "./api";
 import { btn, h, toast } from "./dom";
 import { icon } from "./icons";
-import { state } from "./state";
+import { state, store } from "./state";
+import { TOUR_KEYS } from "./tour";
 
 export type PushState =
   | "unsupported"
@@ -407,4 +408,62 @@ export async function openPushSheet(onChange?: (st: PushState) => void): Promise
   };
 
   render(await getPushState());
+}
+
+/* ---------- ajakan notifikasi di waktu yang pas ---------- */
+const ASK_KEY = TOUR_KEYS.pushAsk;
+let askOpen = false;
+
+/**
+ * Tawarkan notifikasi SEKALI per perangkat, tepat setelah ada alasan jelas:
+ * siswa baru saja mengirim pesan (menunggu balasan) atau baru dapat pesan masuk.
+ * Tidak muncul saat tur/dialog lain terbuka, atau kalau notifikasi sudah aktif/diblokir/tidak didukung.
+ */
+export async function maybeAskPush(): Promise<void> {
+  if (askOpen || store.get(ASK_KEY) === "1") return;
+  const busy = (): boolean => document.hidden || !!document.querySelector(".tour, .sheet, .confirm, .pushask");
+  if (busy() || !state.me || state.me.is_admin) return;
+  const st = await getPushState();
+  if (st !== "off" || busy()) return;
+
+  askOpen = true;
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const noBtn = btn("Tidak dulu", { cls: "ghost small" });
+  const yesBtn = btn("Aktifkan", { cls: "pink small", icon: "bell" });
+  const card = h(
+    "div",
+    { class: "pushask", role: "dialog", "aria-label": "Aktifkan notifikasi" },
+    h("div", { class: "pushask-ic" }, icon("bell")),
+    h(
+      "div",
+      { class: "pushask-tx" },
+      h("b", null, "Mau dikabari kalau ada balasan?"),
+      h("span", null, "Notifikasi cuma menampilkan julukan, nama asli tetap rahasia. Bisa dimatikan kapan saja lewat ikon lonceng."),
+    ),
+    h("div", { class: "pushask-acts" }, noBtn, yesBtn),
+  );
+  document.body.append(card);
+  window.requestAnimationFrame(() => card.classList.add("show"));
+
+  const close = (): void => {
+    store.set(ASK_KEY, "1"); // satu kali saja; pengaturan tetap ada di ikon lonceng
+    card.classList.remove("show");
+    window.setTimeout(() => {
+      card.remove();
+      askOpen = false;
+    }, reduce ? 0 : 240);
+  };
+  noBtn.addEventListener("click", close);
+  yesBtn.addEventListener("click", async () => {
+    yesBtn.disabled = true;
+    noBtn.disabled = true;
+    try {
+      const next = await enablePush();
+      if (next === "on") toast("Notifikasi aktif!", "good");
+      else if (next === "denied") toast("Izin notifikasi diblokir browser", "bad");
+    } catch (e) {
+      toast(errMsg(e), "bad");
+    }
+    close();
+  });
 }

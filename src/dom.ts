@@ -56,6 +56,33 @@ export function loader(): HTMLElement {
   return h("div", { class: "loader", role: "status", "aria-label": "Memuat" });
 }
 
+/** Kerangka daftar (avatar + 2 baris teks) selagi data dimuat. Lebih tenang daripada spinner. */
+export function skeletonList(n = 5): HTMLElement {
+  const rows: HTMLElement[] = [];
+  for (let i = 0; i < n; i++) {
+    rows.push(
+      h(
+        "div",
+        { class: "skel-row" },
+        h("div", { class: "skel skel-av" }),
+        h("div", { class: "skel-lines" }, h("div", { class: "skel skel-l1" }), h("div", { class: "skel skel-l2" })),
+      ),
+    );
+  }
+  return h("div", { class: "skel-list", role: "status", "aria-label": "Memuat" }, ...rows);
+}
+
+/** Kerangka gelembung chat selagi percakapan dimuat. */
+export function skeletonBubbles(): HTMLElement {
+  const sides = ["t", "m", "t", "m"] as const;
+  const widths = [62, 48, 72, 40];
+  return h(
+    "div",
+    { class: "skel-chat", role: "status", "aria-label": "Memuat percakapan" },
+    ...sides.map((side, i) => h("div", { class: "skel skel-b " + side, style: `width:${widths[i]}%` })),
+  );
+}
+
 /** Ikon besar di kotak berwarna untuk tampilan kosong / hasil. */
 export function emptyState(ic: IconName, title: string, text: string, action?: HTMLElement): HTMLElement {
   return h("div", { class: "card empty" }, h("div", { class: "ei" }, icon(ic)), h("h3", null, title), h("p", { class: "muted" }, text), action);
@@ -214,6 +241,11 @@ let active: Poller | null = null;
 export function stopPoll(): void {
   active?.stop();
   active = null;
+}
+
+/** Percepat polling yang sedang berjalan (mis. saat koneksi kembali). */
+export function kickPoll(): void {
+  active?.kick();
 }
 
 /** fn mengembalikan true jika ada perubahan. */
