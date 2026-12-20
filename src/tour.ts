@@ -12,6 +12,7 @@ export interface TourStep {
 export const TOUR_KEYS = {
   login: "sk_tour_login_v1",
   home: "sk_tour_home_v1",
+  search: "sk_tour_search_v1",
   push: "sk_tour_push_v1",
   pushHint: "sk_hint_push_v1",
   admin: "sk_tour_admin_v1",

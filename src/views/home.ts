@@ -23,16 +23,23 @@ const HOME_TOUR: TourStep[] = [
     body: "Tab Pesan buat baca dan balas chat. Tab Kirim Baru buat mulai kirim pesan anonim.",
   },
   {
-    target: '[data-tour="home-tools"]',
-    icon: "search",
-    title: "Cari & saring pesan",
-    body: "Kalau percakapan sudah banyak, pakai kolom cari dan filter Semua / Anonim / Kamu di tab Pesan.",
-  },
-  {
     target: '[data-tour="home-bell"]',
     icon: "bell",
     title: "Jangan kelewatan pesan",
     body: "Tekan ikon lonceng ini buat mengaktifkan notifikasi. Pesan masuk tetap dikasih tahu walau tab atau browser sudah ditutup.",
+  },
+];
+
+/**
+ * Tur terpisah untuk kolom cari dan filter. Bagian ini baru ada di layar
+ * setelah ada percakapan, jadi tidak bisa digabung dengan tur sambutan.
+ */
+const SEARCH_TOUR: TourStep[] = [
+  {
+    target: '[data-tour="home-tools"]',
+    icon: "search",
+    title: "Cari & saring pesan",
+    body: "Kalau percakapan sudah banyak, pakai kolom cari dan filter Semua / Anonim / Kamu di tab Pesan.",
   },
 ];
 
@@ -299,18 +306,30 @@ export function viewHome(): void {
     setChildren(listBox, h("div", { class: "list" }, items.map(row)));
   }
 
-  /**
-   * Tur beranda menunjuk daftar, kolom cari, dan filter yang baru ada setelah
-   * ada percakapan. Jadi tur ditunda sampai pesan pertama terkirim/masuk dan
-   * pengguna kembali ke tab Pesan.
-   */
-  function maybeHomeTour(): void {
+  /** Tur sambutan: tetap muncul walau kotak masuk masih kosong. */
+  function maybeHomeTour(tries = 0): void {
     if (store.get(TOUR_KEYS.home) === "1") return;
+    if (state.view !== "home" || state.tab !== "inbox") return;
+    if (document.querySelector(".sheet, .tour, .pushask")) {
+      // Ada dialog atau tur lain di layar: coba lagi sebentar lagi.
+      if (tries < 6) window.setTimeout(() => maybeHomeTour(tries + 1), 1500);
+      return;
+    }
+    store.set(TOUR_KEYS.push, "1"); // pengguna baru: tur notifikasi tidak perlu lagi
+    tourOnce(TOUR_KEYS.home, HOME_TOUR);
+  }
+
+  /**
+   * Tur kolom cari hanya bisa tampil setelah ada percakapan, dan sesudah tur
+   * sambutan selesai, supaya dua tur tidak bertumpuk.
+   */
+  function maybeSearchTour(): void {
+    if (store.get(TOUR_KEYS.search) === "1") return;
+    if (store.get(TOUR_KEYS.home) !== "1") return;
     if (state.view !== "home" || state.tab !== "inbox") return;
     if (!inbox?.length) return;
     if (document.querySelector(".sheet, .tour, .pushask")) return;
-    store.set(TOUR_KEYS.push, "1"); // pengguna baru: tur notifikasi tidak perlu lagi
-    tourOnce(TOUR_KEYS.home, HOME_TOUR);
+    tourOnce(TOUR_KEYS.search, SEARCH_TOUR);
   }
 
   function paintInbox(): void {
@@ -319,7 +338,7 @@ export function viewHome(): void {
     if (!inbox) { toolsMounted = false; return setChildren(body, skeletonList(5)); }
     if (!inbox.length) {
       toolsMounted = false;
-      return setChildren(
+      setChildren(
         body,
         emptyState(
           "inbox",
@@ -328,6 +347,8 @@ export function viewHome(): void {
           btn("Kirim pesan", { cls: "mint", icon: "send", onclick: () => setTab("new") }),
         ),
       );
+      maybeHomeTour();
+      return;
     }
     if (!toolsMounted) {
       setChildren(body, tools, listBox);
@@ -336,6 +357,7 @@ export function viewHome(): void {
     }
     paintList();
     maybeHomeTour();
+    maybeSearchTour();
   }
 
   let askedIncoming = false;
