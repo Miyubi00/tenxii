@@ -1,13 +1,18 @@
 import { rpc } from "../api";
 import { avatar, btn, confirmDialog, h, stopPoll } from "../dom";
 import { icon } from "../icons";
+import { detachPushOnLogout } from "../push";
 import { LS_TOKEN, state, store, views } from "../state";
 
 export function logout(expired = false): void {
   const token = state.token;
-  // Selalu hapus sesi di server (termasuk saat kedaluwarsa) supaya tidak tertinggal
-  // sebagai sesi "aktif" yang memblokir login berikutnya.
-  if (token) rpc("app_logout", { p_token: token }).catch(() => undefined);
+  // Lepas langganan push & hapus sesi di server (termasuk saat kedaluwarsa) supaya
+  // perangkat lama tidak menerima notif dan tidak memblokir login berikutnya.
+  if (token) {
+    void detachPushOnLogout(token).finally(() => {
+      rpc("app_logout", { p_token: token }).catch(() => undefined);
+    });
+  }
   stopPoll();
   state.token = null;
   state.me = null;

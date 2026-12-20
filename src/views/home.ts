@@ -2,6 +2,7 @@ import { call, errMsg } from "../api";
 import { avatar, btn, emptyState, h, loader, mount, poll, setChildren, stopPoll, timeAgo, toast, type Poller } from "../dom";
 import { icon } from "../icons";
 import { setRealtimeHandler } from "../realtime";
+import { getPushState, openPushSheet, type PushState } from "../push";
 import { state, views } from "../state";
 import { TOUR_KEYS, tourOnce, type TourStep } from "../tour";
 import type { InboxItem, Student } from "../types";
@@ -37,7 +38,30 @@ export function viewHome(): void {
   const listBox = h("div");
   const tabInbox = h("button", { class: "tab", type: "button", onclick: () => setTab("inbox") }, icon("chat"), h("span", null, "Pesan"));
   const tabNew = h("button", { class: "tab", type: "button", onclick: () => setTab("new") }, icon("send"), h("span", null, "Kirim Baru"));
-  const bar = topbar("Halo, " + (me.name.split(" ")[0] ?? me.name));
+  const bellDot = h("span", { class: "bell-dot hidden", "aria-hidden": "true" });
+  const bellBtn = h(
+    "button",
+    {
+      class: "iconbtn bellbtn",
+      type: "button",
+      "aria-label": "Notifikasi pesan",
+      title: "Notifikasi pesan",
+      onclick: () => void openPushSheet(paintBell),
+    },
+    icon("bell"),
+    bellDot,
+  );
+  function paintBell(st: PushState): void {
+    bellBtn.classList.toggle("on", st === "on");
+    bellBtn.classList.toggle("off", st === "off" || st === "ios-install");
+    bellDot.classList.toggle("hidden", st !== "on" && st !== "off" && st !== "ios-install");
+    bellDot.classList.toggle("on", st === "on");
+    bellBtn.title = st === "on" ? "Notifikasi aktif" : st === "denied" ? "Notifikasi diblokir" : "Aktifkan notifikasi";
+    bellBtn.setAttribute("aria-label", bellBtn.title);
+  }
+  void getPushState().then(paintBell);
+
+  const bar = topbar("Halo, " + (me.name.split(" ")[0] ?? me.name), bellBtn);
   bar.dataset.tour = "home-top";
   const tabs = h("div", { class: "tabs", "data-tour": "home-tabs" }, tabInbox, tabNew);
   mount(bar, tabs, body);

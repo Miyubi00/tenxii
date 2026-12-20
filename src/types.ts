@@ -2,6 +2,7 @@ export interface AppConfig {
   SUPABASE_URL: string;
   SUPABASE_KEY: string;
   CLASS_NAME?: string;
+  VAPID_PUBLIC_KEY?: string;
 }
 
 declare global {

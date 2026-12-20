@@ -45,7 +45,36 @@ Folder `dist/` sudah ikut di zip. Kalau tidak mau memasang Node.js, cukup isi `d
 - Alternatif: Cloudflare Pages / Vercel (build `npm run build`, output `dist`) atau GitHub Pages.
 - File `dist/_headers` otomatis dipakai Netlify dan Cloudflare untuk cache aset.
 
-### 5. Pakai
+### 5. Aktifkan Web Push (opsional — notif saat browser ditutup)
+App ini sudah mendukung PWA + Web Push (`manifest.webmanifest`, `sw.js`, `src/push.ts`, dan Edge Function `supabase/functions/send-push`). Supaya notifikasi tetap masuk saat tab/browser ditutup:
+
+1. Pastikan `supabase/schema.sql` terbaru sudah dijalankan di SQL Editor.
+2. Buat kunci VAPID dan secret webhook:
+   ```
+   node scripts/generate-vapid.mjs
+   ```
+3. Isi `VAPID_PUBLIC_KEY` yang keluar ke `public/config.js` (atau `dist/config.js`), lalu rebuild/deploy frontend. **Jangan pernah menaruh `VAPID_PRIVATE_KEY` di frontend atau git.**
+4. Login Supabase CLI lalu deploy Edge Function dan secret-nya:
+   ```
+   supabase login
+   supabase link --project-ref <PROJECT_REF>
+   supabase secrets set VAPID_PUBLIC_KEY="..." VAPID_PRIVATE_KEY="..." VAPID_SUBJECT="mailto:admin@example.com" PUSH_WEBHOOK_SECRET="..."
+   supabase functions deploy send-push --no-verify-jwt
+   ```
+   (`--no-verify-jwt` dipakai karena fungsi ini diverifikasi dengan header `x-push-secret`.)
+5. Hubungkan trigger database ke Edge Function lewat **SQL Editor**:
+   ```sql
+   select public.configure_push(
+     'https://<PROJECT_REF>.supabase.co/functions/v1/send-push',
+     '<PUSH_WEBHOOK_SECRET>'
+   );
+   ```
+6. Siswa cukup menekan ikon **lonceng** di halaman Pesan → **Aktifkan notifikasi**.
+   - **Android Chrome & desktop**: langsung jalan.
+   - **iPhone/iPad (iOS 16.4+)**: wajib tekan **Share → Add to Home Screen** dulu, lalu buka AnonTalk dari ikon layar utama dan tekan lonceng.
+   - **Privasi**: saat ada pesan anonim masuk, judul notifikasi memakai **julukan** (tidak pernah nama asli pengirim). Saat logout atau reset QR, langganan push perangkat lama ikut terhapus otomatis.
+
+### 6. Pakai
 1. Buka website **lewat alamat aslinya** (bukan localhost), login `admin`.
 2. **Tambah siswa**: tempel nama (satu per baris), klik **Buat akun**. Salin atau unduh CSV daftar username + password awal, lalu bagikan ke siswa. Password awal hanya tampil sekali.
 3. **Reset password siswa**: cari namanya di daftar, klik **Reset**, tunjukkan QR ke siswa. Layar admin menampilkan status: menunggu scan, sudah di-scan, selesai.

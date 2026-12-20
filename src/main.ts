@@ -2,6 +2,7 @@ import "./style.css";
 import { ApiError, call, errMsg, hooks, isConfigured } from "./api";
 import { btn, h, mount } from "./dom";
 import { connectRealtime, disconnectRealtime, setRealtimeHandler } from "./realtime";
+import { initPush, syncPushSubscription } from "./push";
 import { LS_TOKEN, state, store, views } from "./state";
 import type { Me } from "./types";
 import { viewAdmin } from "./views/admin";
@@ -114,14 +115,19 @@ async function route(): Promise<void> {
 
   if (hash === NEW_HASH) {
     state.tab = "new";
+    void syncPushSubscription();
     return void viewHome();
   }
   if (hash === INBOX_HASH || hash === "" || hash === "#" || hash === "#/") {
     state.tab = "inbox";
+    void syncPushSubscription();
     return void viewHome();
   }
   const chat = CHAT_HASH.exec(hash);
-  if (chat?.[1]) return void viewChat(chat[1].toLowerCase());
+  if (chat?.[1]) {
+    void syncPushSubscription();
+    return void viewChat(chat[1].toLowerCase());
+  }
 
   return replaceRoute(INBOX_HASH);
 }
@@ -187,6 +193,10 @@ async function init(): Promise<void> {
     return;
   }
 
+  initPush((convId) => {
+    if (convId) views.chat(convId);
+    else views.home();
+  });
   state.token = store.get(LS_TOKEN);
   await route();
 }

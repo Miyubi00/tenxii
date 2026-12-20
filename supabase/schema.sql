@@ -139,6 +139,31 @@ create table if not exists public.reset_tokens (
 );
 create index if not exists reset_tokens_student_idx on public.reset_tokens(student_id);
 
+-- Langganan Web Push (notifikasi saat browser/tab ditutup).
+-- Terikat ke sesi aktif: saat sesi dihapus (logout / reset QR / diganti login baru),
+-- langganan ikut terhapus otomatis (ON DELETE CASCADE).
+create table if not exists public.push_subscriptions (
+  id            bigint generated always as identity primary key,
+  session_token uuid not null references public.sessions(token) on delete cascade,
+  student_id    uuid not null references public.students(id) on delete cascade,
+  endpoint      text not null unique check (endpoint ~ '^https://' and char_length(endpoint) <= 2048),
+  p256dh        text not null check (char_length(p256dh) between 16 and 256),
+  auth          text not null check (char_length(auth) between 8 and 128),
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now()
+);
+create index if not exists push_subs_student_idx on public.push_subscriptions(student_id);
+create index if not exists push_subs_session_idx on public.push_subscriptions(session_token);
+
+-- Konfigurasi internal Web Push (URL Edge Function + secret webhook).
+-- Hanya diisi dari SQL Editor lewat public.configure_push(url, secret).
+create table if not exists public.push_config (
+  id           boolean primary key default true check (id),
+  function_url text not null default '',
+  secret       text not null default '',
+  updated_at   timestamptz not null default now()
+);
+
 -- Julukan unik per penerima (jaga-jaga kalau ada dua kiriman bersamaan)
 do $$
 begin
@@ -156,11 +181,13 @@ alter table public.login_attempts enable row level security;
 alter table public.alias_pool     enable row level security;
 alter table public.conversations  enable row level security;
 alter table public.messages       enable row level security;
-alter table public.reset_tokens   enable row level security;
+alter table public.reset_tokens       enable row level security;
+alter table public.push_subscriptions enable row level security;
+alter table public.push_config        enable row level security;
 
 revoke all on table public.students, public.sessions, public.login_attempts,
   public.alias_pool, public.conversations, public.messages,
-  public.reset_tokens
+  public.reset_tokens, public.push_subscriptions, public.push_config
   from anon, authenticated;
 
 insert into public.alias_pool(name) values
@@ -492,6 +519,158 @@ create trigger sessions_notify_end
   after delete on public.sessions
   for each row execute function public._notify_session_end();
 
+-- ---------------------------------------------------------------------
+--  WEB PUSH (notifikasi saat browser/tab ditutup)
+-- ---------------------------------------------------------------------
+-- Aktifkan pg_net bila tersedia (di Supabase tersedia bawaan; dilewati
+-- dengan aman pada Postgres lokal yang belum memasang pg_net).
+do $$
+begin
+  create extension if not exists pg_net;
+exception when others then
+  raise notice 'Ekstensi pg_net dilewati: %', sqlerrm;
+end $$;
+
+-- Simpan URL & secret Edge Function send-push. HANYA dari SQL Editor:
+--   select public.configure_push('https://<ref>.supabase.co/functions/v1/send-push', '<secret>');
+create or replace function public.configure_push(p_url text, p_secret text)
+returns text language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  v_url text := trim(coalesce(p_url, ''));
+  v_sec text := trim(coalesce(p_secret, ''));
+begin
+  if v_url = '' or v_url !~ '^https://' then
+    raise exception 'URL Edge Function harus diawali https://';
+  end if;
+  if char_length(v_sec) < 16 then
+    raise exception 'Secret minimal 16 karakter.';
+  end if;
+  insert into public.push_config(id, function_url, secret, updated_at)
+  values (true, v_url, v_sec, now())
+  on conflict (id) do update
+    set function_url = excluded.function_url,
+        secret = excluded.secret,
+        updated_at = now();
+  return 'Konfigurasi Web Push tersimpan.';
+end $$;
+
+-- Simpan/perbarui langganan push milik sesi aktif.
+create or replace function public.app_push_save(
+  p_token uuid,
+  p_endpoint text,
+  p_p256dh text,
+  p_auth text
+)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  me uuid := _me(p_token);
+  v_ep text := trim(coalesce(p_endpoint, ''));
+  v_key text := trim(coalesce(p_p256dh, ''));
+  v_auth text := trim(coalesce(p_auth, ''));
+begin
+  if v_ep !~ '^https://' or char_length(v_ep) > 2048 then
+    raise exception 'PUSH_ENDPOINT_TIDAK_VALID';
+  end if;
+  if char_length(v_key) < 16 or char_length(v_key) > 256
+     or char_length(v_auth) < 8 or char_length(v_auth) > 128 then
+    raise exception 'PUSH_KUNCI_TIDAK_VALID';
+  end if;
+
+  insert into public.push_subscriptions(session_token, student_id, endpoint, p256dh, auth, updated_at)
+  values (p_token, me, v_ep, v_key, v_auth, now())
+  on conflict (endpoint) do update
+    set session_token = excluded.session_token,
+        student_id = excluded.student_id,
+        p256dh = excluded.p256dh,
+        auth = excluded.auth,
+        updated_at = now();
+
+  return json_build_object('ok', true);
+end $$;
+
+-- Hapus langganan push milik sesi/siswa saat notifikasi dimatikan atau logout.
+create or replace function public.app_push_delete(p_token uuid, p_endpoint text)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  me uuid := _me(p_token, true);
+begin
+  delete from public.push_subscriptions
+   where endpoint = trim(coalesce(p_endpoint, ''))
+     and (session_token = p_token or student_id = me);
+  return json_build_object('ok', true);
+end $$;
+
+-- Kirim sinyal push ke Edge Function hanya untuk PENERIMA pesan baru.
+-- Identitas pengirim TIDAK PERNAH dikirim saat kind = 'in' (pakai alias).
+create or replace function public._notify_message_push()
+returns trigger language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  cfg push_config%rowtype;
+  c conversations%rowtype;
+  v_target uuid;
+  v_title text;
+  v_body text;
+begin
+  if to_regprocedure('net.http_post(text,jsonb,jsonb,jsonb,integer)') is null then
+    return NEW;
+  end if;
+
+  select * into cfg from public.push_config where id = true;
+  if not found or cfg.function_url = '' or cfg.secret = '' then
+    return NEW;
+  end if;
+
+  select * into c from public.conversations where id = NEW.conversation_id;
+  if not found then return NEW; end if;
+
+  if NEW.author_id = c.sender_id then
+    v_target := c.recipient_id;
+    v_title := c.alias;
+  else
+    v_target := c.sender_id;
+    select s.name into v_title from public.students s where s.id = c.recipient_id;
+    v_title := coalesce(v_title, 'Balasan baru');
+  end if;
+
+  -- Jika penerima tidak punya langganan aktif, tidak perlu memanggil Edge Function.
+  if not exists (
+    select 1 from public.push_subscriptions ps
+     where ps.student_id = v_target
+  ) then
+    return NEW;
+  end if;
+
+  v_body := case when char_length(NEW.body) > 120 then left(NEW.body, 119) || '…' else NEW.body end;
+
+  perform net.http_post(
+    url := cfg.function_url,
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'x-push-secret', cfg.secret
+    ),
+    body := jsonb_build_object(
+      'conv_id', NEW.conversation_id,
+      'target_student_id', v_target,
+      'title', v_title,
+      'body', v_body
+    ),
+    timeout_milliseconds := 5000
+  );
+  return NEW;
+exception when others then
+  -- Gangguan push tidak boleh menggagalkan pengiriman pesan.
+  return NEW;
+end $$;
+
+drop trigger if exists messages_notify_push on public.messages;
+create trigger messages_notify_push
+  after insert on public.messages
+  for each row execute function public._notify_message_push();
+
 -- Tandai / lepas favorit untuk percakapan milik sendiri.
 create or replace function public.app_favorite(p_token uuid, p_conv uuid, p_on boolean)
 returns json language plpgsql security definer
@@ -819,10 +998,12 @@ revoke execute on function public._gen_pass()                        from public
 revoke execute on function public._validate_pass(text, text)         from public, anon, authenticated;
 revoke execute on function public._check_rate(uuid)                  from public, anon, authenticated;
 revoke execute on function public.bootstrap_admin(text)              from public, anon, authenticated;
+revoke execute on function public.configure_push(text, text)         from public, anon, authenticated;
 revoke execute on function public._realtime_notify(uuid, text, jsonb) from public, anon, authenticated;
 revoke execute on function public._notify_message_insert()           from public, anon, authenticated;
 revoke execute on function public._notify_message_read()             from public, anon, authenticated;
 revoke execute on function public._notify_session_end()              from public, anon, authenticated;
+revoke execute on function public._notify_message_push()             from public, anon, authenticated;
 revoke execute on function public._realtime_session_ok()             from public;
 grant execute on function public._realtime_session_ok()              to anon, authenticated;
 
@@ -838,6 +1019,8 @@ grant execute on function public.app_post(uuid, uuid, text)             to anon,
 grant execute on function public.app_inbox(uuid)                        to anon, authenticated;
 grant execute on function public.app_thread(uuid, uuid, bigint)         to anon, authenticated;
 grant execute on function public.app_favorite(uuid, uuid, boolean)       to anon, authenticated;
+grant execute on function public.app_push_save(uuid, text, text, text)  to anon, authenticated;
+grant execute on function public.app_push_delete(uuid, text)            to anon, authenticated;
 grant execute on function public.admin_overview(uuid)                   to anon, authenticated;
 grant execute on function public.admin_add_students(uuid, text[])       to anon, authenticated;
 grant execute on function public.admin_start_reset(uuid, uuid)          to anon, authenticated;
