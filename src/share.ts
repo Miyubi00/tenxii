@@ -1,4 +1,5 @@
 import { avatarInfo, btn, clock, h, loader, setChildren, toast } from "./dom";
+import { icon } from "./icons";
 import type { ConvKind, Message } from "./types";
 
 /**
@@ -294,28 +295,71 @@ export function openShareSheet(inp: ShareInput): void {
   let hideClass = false;
 
   const preview = h("div", { class: "share-box" }, loader());
-  const check = h("input", { type: "checkbox", id: "share-hide" });
-  const toggle = h("label", { class: "check", for: "share-hide" }, check, h("span", null, "Sembunyikan nama"));
-  const checkClass = h("input", { type: "checkbox", id: "share-hide-class" });
-  const toggleClass = h("label", { class: "check", for: "share-hide-class" }, checkClass, h("span", null, "Sembunyikan nama kelas"));
+  const makeChip = (label: string, ariaLabel: string, onToggle: (on: boolean) => void): HTMLButtonElement => {
+    let on = false;
+    const chip = h(
+      "button",
+      {
+        class: "filter share-chip",
+        type: "button",
+        "aria-pressed": "false",
+        "aria-label": ariaLabel,
+        onclick: () => {
+          on = !on;
+          chip.classList.toggle("on", on);
+          chip.setAttribute("aria-pressed", String(on));
+          chip.replaceChildren(icon(on ? "check" : "eyeOff"), h("span", null, label));
+          onToggle(on);
+        },
+      },
+      icon("eyeOff"),
+      h("span", null, label),
+    );
+    return chip;
+  };
+  const toggle = makeChip("Tanpa nama", "Sembunyikan nama", (on) => {
+    hide = on;
+    void paint();
+  });
+  const toggleClass = makeChip("Tanpa kelas", "Sembunyikan nama kelas", (on) => {
+    hideClass = on;
+    void paint();
+  });
   const base =
     (inp.className.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "pesan") +
     "-" + new Date().toISOString().slice(0, 10);
   const nameOf = (i: number): string => `${base}${many ? "-" + (i + 1) : ""}.png`;
 
+  const onKey = (e: KeyboardEvent): void => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      close();
+    }
+  };
   const close = (): void => {
     seq++;
+    window.removeEventListener("keydown", onKey, true);
     urls.forEach((u) => URL.revokeObjectURL(u));
     sheet.remove();
   };
 
   const canShare = canShareFiles();
-  // di HP "Bagikan" jadi aksi utama; di komputer (tanpa menu bagikan) "Simpan" yang utama
-  const save = btn(many ? "Simpan semua" : "Simpan", { cls: (canShare ? "ghost" : "pink") + " grow", icon: "download" });
-  const share = btn("Bagikan", { cls: "pink grow", icon: "send" });
+  // di HP: tombol utama "Bagikan" + tombol ikon "Simpan"; di desktop: satu tombol penuh "Simpan gambar"
+  const save = canShare
+    ? h(
+        "button",
+        {
+          class: "btn ghost share-save-ic",
+          type: "button",
+          "aria-label": many ? "Simpan semua gambar" : "Simpan gambar",
+          title: many ? "Simpan semua" : "Simpan",
+        },
+        icon("download"),
+      )
+    : btn(many ? "Simpan semua" : "Simpan gambar", { cls: "pink block", icon: "download" });
+  const share = btn("Bagikan ke Story", { cls: "pink grow", icon: "send" });
   save.disabled = true;
   share.disabled = true;
-  if (!canShare) share.classList.add("hidden");
 
   save.addEventListener("click", async () => {
     for (let i = 0; i < urls.length; i++) {
@@ -325,7 +369,7 @@ export function openShareSheet(inp: ShareInput): void {
       a.remove();
       if (i < urls.length - 1) await new Promise((r) => setTimeout(r, 300));
     }
-    toast(many ? "Gambar disimpan" : "Gambar disimpan", "good");
+    toast("Gambar disimpan", "good");
   });
   share.addEventListener("click", async () => {
     if (!blobs.length) return;
@@ -344,6 +388,7 @@ export function openShareSheet(inp: ShareInput): void {
     try {
       f = fit(inp.messages, hide, hideClass);
       leadEl.textContent = leadText();
+      leadEl.classList.toggle("warn", f.dropped > 0);
       const made = [await toBlob(drawImage(inp, hide, hideClass, f))];
       if (my !== seq) return;
       urls.forEach((u) => URL.revokeObjectURL(u));
@@ -370,39 +415,36 @@ export function openShareSheet(inp: ShareInput): void {
       if (my === seq) setChildren(preview, h("p", { class: "muted" }, "Gagal membuat gambar."));
     }
   }
-  check.addEventListener("change", () => {
-    hide = check.checked;
-    void paint();
-  });
-  checkClass.addEventListener("change", () => {
-    hideClass = checkClass.checked;
-    void paint();
-  });
 
   const n = inp.messages.length;
   const leadText = (): string =>
     f.dropped > 0
-      ? `${n} pesan dipilih, tapi ${f.dropped} pesan paling atas tidak muat. Pilih lebih sedikit pesan.`
+      ? `${n} pesan dipilih, ${f.dropped} paling atas tidak muat`
       : f.scale < 0.5
-        ? `${n} pesan dalam satu gambar. Teksnya jadi kecil, pilih lebih sedikit pesan kalau mau lebih mudah dibaca.`
+        ? `${n} pesan · teks jadi kecil`
         : f.scale < 1
-          ? `${n} pesan dalam satu gambar (ukuran dikecilkan agar muat).`
-          : `${n} pesan yang kamu pilih.`;
-  const leadEl = h("p", { class: "muted lead" }, leadText());
+          ? `${n} pesan · otomatis dikecilkan`
+          : `${n} pesan`;
+  const leadEl = h("p", { class: "muted share-sub" }, leadText());
+  const closeBtn = h(
+    "button",
+    { class: "iconbtn share-close", type: "button", "aria-label": "Tutup", title: "Tutup", onclick: close },
+    icon("x"),
+  );
+  const actions = canShare ? h("div", { class: "actions share-actions" }, share, save) : h("div", { class: "actions share-actions" }, save);
   const sheet = h(
     "div",
     { class: "sheet", onclick: (e: Event) => { if (e.target === sheet) close(); } },
     h(
       "div",
-      { class: "card scroll", role: "dialog", "aria-modal": "true", "aria-label": "Bagikan percakapan ke story" },
-      h("h3", null, "Bagikan ke story"),
-      leadEl,
+      { class: "card scroll share-card", role: "dialog", "aria-modal": "true", "aria-label": "Bagikan percakapan ke story" },
+      h("div", { class: "share-head" }, h("div", { class: "share-head-t" }, h("h3", null, "Bagikan ke story"), leadEl), closeBtn),
       preview,
-      toggle,
-      toggleClass,
-      h("div", { class: "actions wrap" }, share, save, btn("Tutup", { cls: "ghost", onclick: close })),
+      h("div", { class: "share-toggles", role: "group", "aria-label": "Opsi tampilan gambar" }, toggle, toggleClass),
+      actions,
     ),
   );
   document.body.append(sheet);
+  window.addEventListener("keydown", onKey, true);
   void paint();
 }
