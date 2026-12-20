@@ -173,6 +173,11 @@ h1,h2,h3{font-weight:800;line-height:1.15}
 .push-card .push-ic{width:46px;height:46px;margin-bottom:0;background:var(--yellow);border-radius:14px;flex:none}
 .push-card .sheet-head .badge{display:inline-block;margin-top:4px}
 .push-desc{margin:12px 0 16px;font-size:.94rem;line-height:1.45}
+.btn-spin{
+  width:1em;height:1em;flex:none;border-radius:50%;
+  border:2.5px solid currentColor;border-top-color:transparent;
+  animation:spin .7s linear infinite;
+}
 .backbtn{margin-left:-8px}
 .tabs{display:flex;gap:8px;margin:6px 0 16px}
 .tab{

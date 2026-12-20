@@ -228,6 +228,16 @@ export async function openPushSheet(onChange?: (st: PushState) => void): Promise
   );
   document.body.append(sheet);
 
+  const setBtnLoading = (b: HTMLButtonElement, loading: boolean, idleIcon: "bell" | "bellOff", idleText: string, busyText: string): void => {
+    b.disabled = loading;
+    b.setAttribute("aria-busy", String(loading));
+    if (loading) {
+      b.replaceChildren(h("span", { class: "btn-spin", "aria-hidden": "true" }), h("span", null, busyText));
+    } else {
+      b.replaceChildren(icon(idleIcon), h("span", null, idleText));
+    }
+  };
+
   const render = (st: PushState): void => {
     onChange?.(st);
     const closeBtn = btn("Tutup", { cls: "ghost", onclick: close });
@@ -238,14 +248,14 @@ export async function openPushSheet(onChange?: (st: PushState) => void): Promise
         "Notifikasi aktif di perangkat ini. Kamu tetap dapat pemberitahuan saat ada pesan baru, meski browser sudah ditutup.";
       const offBtn = btn("Matikan", { cls: "ghost grow", icon: "bellOff" });
       offBtn.addEventListener("click", async () => {
-        offBtn.disabled = true;
+        setBtnLoading(offBtn, true, "bellOff", "Matikan", "Mematikan…");
         try {
           const next = await disablePush();
           toast("Notifikasi dimatikan");
           render(next);
         } catch (e) {
           toast(errMsg(e), "bad");
-          offBtn.disabled = false;
+          setBtnLoading(offBtn, false, "bellOff", "Matikan", "Mematikan…");
         }
       });
       actionWrap.replaceChildren(offBtn, btn("Selesai", { cls: "mint", onclick: close }));
@@ -259,7 +269,7 @@ export async function openPushSheet(onChange?: (st: PushState) => void): Promise
         "Aktifkan supaya ada notifikasi langsung saat pesan masuk, termasuk waktu tab atau browser ditutup.";
       const onBtn = btn("Aktifkan notifikasi", { cls: "pink grow", icon: "bell" });
       onBtn.addEventListener("click", async () => {
-        onBtn.disabled = true;
+        setBtnLoading(onBtn, true, "bell", "Aktifkan notifikasi", "Mengaktifkan…");
         try {
           const next = await enablePush();
           if (next === "on") toast("Notifikasi aktif!", "good");
@@ -267,7 +277,7 @@ export async function openPushSheet(onChange?: (st: PushState) => void): Promise
           render(next);
         } catch (e) {
           toast(errMsg(e), "bad");
-          onBtn.disabled = false;
+          setBtnLoading(onBtn, false, "bell", "Aktifkan notifikasi", "Mengaktifkan…");
         }
       });
       actionWrap.replaceChildren(closeBtn, onBtn);
