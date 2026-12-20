@@ -1,5 +1,6 @@
 import { avatarInfo, btn, clock, h, loader, setChildren, toast } from "./dom";
 import { icon } from "./icons";
+import { store } from "./state";
 import type { ConvKind, Message } from "./types";
 
 /**
@@ -25,8 +26,6 @@ const FONT = '"SF Pro Rounded", ui-rounded, "Segoe UI", system-ui, -apple-system
 
 const MARGIN = 64;
 const HEADER_Y = 230;
-const HEADER_H = 160;
-const AREA_TOP = 440;
 const AREA_BOTTOM = 1520;
 const AREA_BOTTOM_NO_SIG = 1720;
 const LINE_H = 54;
@@ -34,7 +33,6 @@ const PAD_X = 40;
 const PAD_TOP = 26;
 const PAD_BOTTOM = 20;
 const TIME_H = 26;
-const GAP = 28;
 const MAX_TEXT_W = 700;
 const MAX_LINES = 16;
 
@@ -148,6 +146,30 @@ function measure(messages: Message[], maxTextW = MAX_TEXT_W, maxLines = MAX_LINE
   });
 }
 
+export type ShareTheme = "sticker" | "catatan" | "komik";
+export const SHARE_THEMES: { id: ShareTheme; label: string }[] = [
+  { id: "sticker", label: "Sticker" },
+  { id: "catatan", label: "Catatan" },
+  { id: "komik", label: "Komik" },
+];
+
+const PINK = "#ff4f8b";
+const PINK_D = "#c2185b";
+const GAP_BY: Record<ShareTheme, number> = { sticker: 28, catatan: 38, komik: 44 };
+const TOP_BY: Record<ShareTheme, number> = { sticker: 380, catatan: 440, komik: 390 };
+const RESERVE_BY: Record<ShareTheme, number> = { sticker: 205, catatan: 0, komik: 40 };
+const INSET_BY: Record<ShareTheme, number> = { sticker: 20, catatan: 0, komik: 0 };
+const CARD_HEAD = 155;
+
+interface Look {
+  theme: ShareTheme;
+  hide: boolean;
+  hideClass: boolean;
+  name: string;
+  cls: string;
+  kind: ConvKind;
+}
+
 interface Fit {
   items: Item[];
   scale: number;
@@ -156,18 +178,24 @@ interface Fit {
 
 const MIN_SCALE = 0.28;
 
+function heightOf(items: Item[], gap: number): number {
+  return items.reduce((a, it, i) => a + it.h + (i ? gap : 0), 0);
+}
+
 /**
  * Muat SEMUA pesan terpilih ke satu gambar. Bila terlalu panjang, seluruh blok pesan dikecilkan
  * (skala terbesar yang masih muat). Saat dikecilkan, teks dibungkus lebih lebar supaya gelembung
  * tidak terlalu tinggi dan tulisan tetap sebesar mungkin.
  */
-function fit(messages: Message[], hide: boolean, hideClass: boolean): Fit {
-  const bottom = hideClass ? AREA_BOTTOM_NO_SIG : AREA_BOTTOM;
-  const area = bottom - (hide ? HEADER_Y : AREA_TOP); // tanpa header/tanda tangan, ruangnya lebih luas
-  const heightOf = (items: Item[]): number => items.reduce((a, it, i) => a + it.h + (i ? GAP : 0), 0);
+function fit(messages: Message[], look: Pick<Look, "theme" | "hide" | "hideClass">): Fit {
+  const th = look.theme;
+  const gap = GAP_BY[th];
+  const top = look.hide ? HEADER_Y : TOP_BY[th];
+  const bottom = look.hideClass ? AREA_BOTTOM_NO_SIG : AREA_BOTTOM;
+  const area = bottom - top - RESERVE_BY[th];
   const attempt = (msgs: Message[], sc: number): Item[] | null => {
     const items = measure(msgs, MAX_TEXT_W / sc, Math.round(MAX_LINES / sc));
-    return heightOf(items) * sc <= area ? items : null;
+    return heightOf(items, gap) * sc <= area ? items : null;
   };
 
   const full = attempt(messages, 1);
@@ -197,23 +225,39 @@ function fit(messages: Message[], hide: boolean, hideClass: boolean): Fit {
   return { items, scale: lo, dropped: 0 };
 }
 
-function drawImage(inp: ShareInput, hide: boolean, hideClass: boolean, f: Fit): HTMLCanvasElement {
-  const cv = document.createElement("canvas");
-  cv.width = W;
-  cv.height = H;
-  const ctx = cv.getContext("2d")!;
+function rotAbout(ctx: Ctx, cx: number, cy: number, a: number): void {
+  ctx.translate(cx, cy);
+  ctx.rotate(a);
+  ctx.translate(-cx, -cy);
+}
 
-  // latar kertas bertitik lewat pola 44x44 (hemat ratusan panggilan arc per render)
-  ctx.fillStyle = PAPER;
+/** Pilih ukuran font terbesar (<= size) agar teks muat di maxW; font tetap terpasang di ctx. */
+function fitFont(ctx: Ctx, text: string, weight: number, size: number, maxW: number, min = 26): number {
+  let s = size;
+  ctx.font = `${weight} ${s}px ${FONT}`;
+  while (s > min && ctx.measureText(text).width > maxW) {
+    s -= 2;
+    ctx.font = `${weight} ${s}px ${FONT}`;
+  }
+  return s;
+}
+
+function drawBg(ctx: Ctx, theme: ShareTheme): void {
+  ctx.fillStyle = theme === "sticker" ? PINK : theme === "komik" ? BLUE : PAPER;
   ctx.fillRect(0, 0, W, H);
+  // pola titik lewat tile kecil (hemat ratusan panggilan arc per render)
+  const size = theme === "komik" ? 40 : 44;
   const tile = document.createElement("canvas");
-  tile.width = 44;
-  tile.height = 44;
-  const tctx = tile.getContext("2d")!;
-  tctx.fillStyle = "rgba(28,27,51,.08)";
-  tctx.beginPath();
-  tctx.arc(22, 22, 3, 0, Math.PI * 2);
-  tctx.fill();
+  tile.width = size;
+  tile.height = size;
+  const t = tile.getContext("2d")!;
+  t.fillStyle = theme === "sticker" ? "rgba(255,255,255,.3)" : theme === "komik" ? "rgba(255,255,255,.17)" : "rgba(28,27,51,.09)";
+  const dots: [number, number][] = theme === "komik" ? [[10, 10], [30, 30]] : [[size / 2, size / 2]];
+  for (const [x, y] of dots) {
+    t.beginPath();
+    t.arc(x, y, theme === "komik" ? 6 : 3, 0, Math.PI * 2);
+    t.fill();
+  }
   const pat = ctx.createPattern(tile, "repeat");
   if (pat) {
     ctx.fillStyle = pat;
@@ -221,74 +265,236 @@ function drawImage(inp: ShareInput, hide: boolean, hideClass: boolean, f: Fit): 
   }
   tile.width = 0;
   tile.height = 0;
+}
 
-  // kepala: siapa lawan bicara (dihapus total bila nama disembunyikan)
-  if (!hide) {
-  const title = inp.title;
-  const sub = inp.kind === "in" ? "Pengirim anonim" : "Kamu mengirim anonim";
-  box(ctx, MARGIN, HEADER_Y, W - MARGIN * 2, HEADER_H, YELLOW, [44, 44, 44, 44], 10, 6);
-  const av = avatarInfo(title);
-  const avSize = 104;
-  const avX = MARGIN + 32;
-  const avY = HEADER_Y + (HEADER_H - avSize) / 2;
-  box(ctx, avX, avY, avSize, avSize, av.color, [32, 32, 32, 32], 4, 5);
-  ctx.fillStyle = INK;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.font = `800 44px ${FONT}`;
-  ctx.fillText(av.initials, avX + avSize / 2, avY + avSize / 2 + 2);
+/** Kepala ringkas satu baris (bukan lagi slab penuh) supaya tidak seperti layar chat. */
+function drawHeader(ctx: Ctx, look: Look): void {
+  const { theme, name, kind } = look;
   ctx.textAlign = "left";
   ctx.textBaseline = "alphabetic";
-  const textX = avX + avSize + 28;
-  const textW = W - MARGIN - 32 - textX;
-  ctx.font = `800 54px ${FONT}`;
-  ctx.fillStyle = INK;
-  ctx.fillText(ellipsize(ctx, title, textW), textX, HEADER_Y + 80);
-  ctx.font = `600 30px ${FONT}`;
-  ctx.fillStyle = "rgba(28,27,51,.72)";
-  ctx.fillText(sub, textX, HEADER_Y + 124);
-  }
-
-  // pesan: satu blok yang dikecilkan sesuai kebutuhan, diletakkan di tengah area
-  const top = hide ? HEADER_Y : AREA_TOP;
-  const area = (hideClass ? AREA_BOTTOM_NO_SIG : AREA_BOTTOM) - top;
-  const sc = f.scale;
-  const blockH = f.items.reduce((a, it, i) => a + it.h + (i ? GAP : 0), 0) * sc;
-  const vw = (W - MARGIN * 2) / sc; // lebar blok dalam satuan sebelum dikecilkan
-  ctx.save();
-  ctx.translate(MARGIN, top + Math.max(0, (area - blockH) / 2));
-  ctx.scale(sc, sc);
-  let y = 0;
-  for (const it of f.items) {
-    const mine = it.m.mine;
-    const bx = mine ? vw - it.w : 0;
-    box(ctx, bx, y, it.w, it.h, mine ? BLUE : "#fff", mine ? [42, 42, 12, 42] : [42, 42, 42, 12], mine ? 6 : 0, 5);
-    ctx.font = `500 40px ${FONT}`;
-    ctx.fillStyle = mine ? "#fff" : INK;
-    it.lines.forEach((line, i) => ctx.fillText(line, bx + PAD_X, y + PAD_TOP + i * LINE_H + 40));
+  if (theme === "sticker") {
+    const sub = kind === "in" ? "pengirim anonim" : "kamu kirim anonim";
+    ctx.font = `800 46px ${FONT}`;
+    const nm = ellipsize(ctx, name, 380);
+    const nw = ctx.measureText(nm).width;
     ctx.font = `600 26px ${FONT}`;
-    ctx.fillStyle = mine ? "rgba(255,255,255,.82)" : SOFT;
-    ctx.textAlign = "right";
-    ctx.fillText(clock(it.m.created_at), bx + it.w - PAD_X, y + it.h - PAD_BOTTOM - 2);
+    const sw = ctx.measureText(sub).width;
+    const ph = 96;
+    const av = 72;
+    const pw = 12 + av + 20 + nw + 18 + sw + 32;
+    const px = (W - pw) / 2;
+    const py = HEADER_Y + 10;
+    ctx.save();
+    rotAbout(ctx, W / 2, py + ph / 2, -0.035);
+    box(ctx, px, py, pw, ph, YELLOW, [48, 48, 48, 48], 8, 6);
+    const a = avatarInfo(name);
+    box(ctx, px + 12, py + 12, av, av, a.color, [36, 36, 36, 36], 0, 5);
+    ctx.fillStyle = INK;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = `800 34px ${FONT}`;
+    ctx.fillText(a.initials, px + 12 + av / 2, py + 12 + av / 2 + 2);
     ctx.textAlign = "left";
-    y += it.h + GAP;
+    ctx.textBaseline = "alphabetic";
+    ctx.font = `800 46px ${FONT}`;
+    ctx.fillText(nm, px + 12 + av + 20, py + ph / 2 + 16);
+    ctx.font = `600 26px ${FONT}`;
+    ctx.fillStyle = "rgba(28,27,51,.72)";
+    ctx.fillText(sub, px + 12 + av + 20 + nw + 18, py + ph / 2 + 10);
+    ctx.restore();
+  } else if (theme === "catatan") {
+    const maxW = W - MARGIN * 2 - 16;
+    ctx.save();
+    rotAbout(ctx, W / 2, HEADER_Y + 100, -0.04);
+    ctx.fillStyle = INK;
+    ctx.font = `800 30px ${FONT}`;
+    ctx.fillText(kind === "in" ? "DARI" : "BUAT", MARGIN + 8, HEADER_Y + 40);
+    fitFont(ctx, name, 800, 104, maxW);
+    const nm = ellipsize(ctx, name, maxW);
+    ctx.fillText(nm, MARGIN + 8, HEADER_Y + 140);
+    ctx.fillStyle = PINK;
+    ctx.fillRect(MARGIN + 8, HEADER_Y + 158, Math.min(ctx.measureText(nm).width, maxW), 12);
+    ctx.restore();
+  } else {
+    ctx.font = `800 46px ${FONT}`;
+    const txt = ellipsize(ctx, (kind === "in" ? "DARI " : "UNTUK ") + name.toUpperCase(), W - MARGIN * 2 - 90);
+    const bw = ctx.measureText(txt).width + 56;
+    const bh = 90;
+    const bx = MARGIN + 4;
+    const by = HEADER_Y + 14;
+    ctx.save();
+    rotAbout(ctx, bx + bw / 2, by + bh / 2, -0.035);
+    box(ctx, bx, by, bw, bh, YELLOW, [6, 6, 6, 6], 8, 6);
+    ctx.fillStyle = INK;
+    ctx.fillText(txt, bx + 28, by + bh / 2 + 16);
+    ctx.restore();
+  }
+}
+
+function drawItem(ctx: Ctx, theme: ShareTheme, it: Item, i: number, bx: number, y: number): void {
+  const mine = it.m.mine;
+  const cx = bx + it.w / 2;
+  let textCol = INK;
+  let timeCol = SOFT;
+  ctx.save();
+  if (theme === "catatan") rotAbout(ctx, cx, y + it.h / 2, mine ? 0.022 : i % 2 ? 0.026 : -0.03);
+  if (theme === "sticker") {
+    box(ctx, bx, y, it.w, it.h, mine ? BLUE : "#fff", mine ? [42, 42, 12, 42] : [42, 42, 42, 12], 6, 5);
+    if (mine) {
+      textCol = "#fff";
+      timeCol = "rgba(255,255,255,.82)";
+    }
+  } else if (theme === "catatan") {
+    box(ctx, bx, y, it.w, it.h, mine ? "#8ff0d0" : i % 2 ? "#ffb3d1" : "#ffe66d", [6, 6, 6, 6], 6, 5);
+    ctx.fillStyle = "rgba(255,255,255,.75)"; // selotip
+    ctx.fillRect(cx - 60, y - 18, 120, 36);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "rgba(28,27,51,.35)";
+    ctx.strokeRect(cx - 60, y - 18, 120, 36);
+    timeCol = "rgba(28,27,51,.7)";
+  } else {
+    const fill = mine ? YELLOW : "#fff";
+    const r = Math.min(56, it.h / 2);
+    box(ctx, bx, y, it.w, it.h, fill, [r, r, r, r], 8, 6);
+    const yb = y + it.h;
+    const x1 = mine ? bx + it.w - 96 : bx + 40;
+    const x2 = mine ? bx + it.w - 40 : bx + 96;
+    ctx.beginPath(); // ekor balon
+    ctx.moveTo(x1, yb - 6);
+    ctx.lineTo(mine ? bx + it.w - 28 : bx + 28, yb + 32);
+    ctx.lineTo(x2, yb - 6);
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
+    ctx.lineWidth = 6;
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = INK;
+    ctx.stroke();
+    ctx.fillStyle = fill; // tutup garis dasar ekor supaya menyatu dengan balon
+    ctx.fillRect(x1 + 3, yb - 5, x2 - x1 - 6, 10);
+  }
+  ctx.font = `500 40px ${FONT}`;
+  ctx.fillStyle = textCol;
+  ctx.textAlign = "left";
+  it.lines.forEach((line, k) => ctx.fillText(line, bx + PAD_X, y + PAD_TOP + k * LINE_H + 40));
+  ctx.font = `600 26px ${FONT}`;
+  ctx.fillStyle = timeCol;
+  ctx.textAlign = "right";
+  ctx.fillText(clock(it.m.created_at), bx + it.w - PAD_X, y + it.h - PAD_BOTTOM - 2);
+  ctx.textAlign = "left";
+  ctx.restore();
+}
+
+/** Tanda tangan: nama kelas + "AnonTalk" (aplikasi ini khusus satu kelas). */
+function drawSig(ctx: Ctx, look: Look): void {
+  const { theme, cls } = look;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "alphabetic";
+  ctx.save();
+  if (theme === "sticker") {
+    fitFont(ctx, cls, 800, 96, W - MARGIN * 2 - 120);
+    const c = ellipsize(ctx, cls, W - MARGIN * 2 - 120);
+    const bw = Math.max(ctx.measureText(c).width, 240) + 90;
+    const bh = 170;
+    const by = 1555;
+    rotAbout(ctx, W / 2, by + bh / 2, -0.06);
+    box(ctx, (W - bw) / 2, by, bw, bh, YELLOW, [40, 40, 40, 40], 10, 6);
+    ctx.fillStyle = INK;
+    ctx.fillText(c, W / 2, by + 104);
+    ctx.font = `800 32px ${FONT}`;
+    ctx.fillText("AnonTalk", W / 2, by + 148);
+  } else if (theme === "catatan") {
+    const cx = W - MARGIN - 130;
+    const cy = 1630;
+    rotAbout(ctx, cx, cy, -0.2);
+    ctx.beginPath();
+    ctx.arc(cx, cy, 105, 0, Math.PI * 2);
+    ctx.fillStyle = PAPER;
+    ctx.fill();
+    ctx.setLineDash([16, 12]);
+    ctx.lineWidth = 7;
+    ctx.strokeStyle = PINK;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    fitFont(ctx, cls, 800, 64, 170);
+    ctx.fillStyle = PINK_D;
+    ctx.fillText(ellipsize(ctx, cls, 170), cx, cy + 6);
+    ctx.font = `800 26px ${FONT}`;
+    ctx.fillText("AnonTalk", cx, cy + 48);
+  } else {
+    const cx = W / 2;
+    const cy = 1625;
+    rotAbout(ctx, cx, cy, -0.07);
+    ctx.beginPath(); // ledakan komik
+    for (let k = 0; k < 40; k++) {
+      const ang = (k / 40) * Math.PI * 2;
+      const rr = k % 2 ? 0.8 : 1;
+      const px = cx + Math.cos(ang) * 200 * rr;
+      const py = cy + Math.sin(ang) * 105 * rr;
+      if (k) ctx.lineTo(px, py);
+      else ctx.moveTo(px, py);
+    }
+    ctx.closePath();
+    ctx.save();
+    ctx.translate(8, 8);
+    ctx.fillStyle = INK;
+    ctx.fill();
+    ctx.restore();
+    ctx.fillStyle = YELLOW;
+    ctx.fill();
+    ctx.lineWidth = 6;
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = INK;
+    ctx.stroke();
+    fitFont(ctx, cls, 800, 62, 250);
+    ctx.fillStyle = INK;
+    ctx.fillText(ellipsize(ctx, cls, 250), cx, cy + 10);
+    ctx.font = `800 26px ${FONT}`;
+    ctx.fillText("AnonTalk", cx, cy + 46);
   }
   ctx.restore();
+  ctx.textAlign = "left";
+}
 
-  // tanda tangan: nama kelas (aplikasi ini khusus satu kelas)
-  if (!hideClass) {
-    ctx.textAlign = "center";
-    ctx.font = `800 72px ${FONT}`;
-    const sig = ellipsize(ctx, inp.className, W - MARGIN * 2);
-    ctx.fillStyle = YELLOW;
-    ctx.fillText(sig, W / 2 + 4, 1604);
+function drawImage(look: Look, f: Fit): HTMLCanvasElement {
+  const cv = document.createElement("canvas");
+  cv.width = W;
+  cv.height = H;
+  const ctx = cv.getContext("2d")!;
+  const th = look.theme;
+  drawBg(ctx, th);
+  if (!look.hide) drawHeader(ctx, look);
+
+  const gap = GAP_BY[th];
+  const top = look.hide ? HEADER_Y : TOP_BY[th];
+  const bottom = look.hideClass ? AREA_BOTTOM_NO_SIG : AREA_BOTTOM;
+  const sc = f.scale;
+  const total = heightOf(f.items, gap) * sc + RESERVE_BY[th];
+  const startY = top + Math.max(0, (bottom - top - total) / 2);
+  const inset = INSET_BY[th];
+
+  ctx.save();
+  if (th === "sticker") {
+    rotAbout(ctx, W / 2, startY + total / 2, -0.012);
+    box(ctx, 44, startY, W - 88, total, "#fff", [56, 56, 56, 56], 12, 7);
+    const head = look.kind === "in" ? "Ada yang ngirim pesan buat kamu" : "Kamu ngirim pesan anonim";
+    fitFont(ctx, head, 800, 50, W - 88 - 80);
     ctx.fillStyle = INK;
-    ctx.fillText(sig, W / 2, 1600);
-    ctx.font = `600 30px ${FONT}`;
-    ctx.fillStyle = SOFT;
-    ctx.fillText("pesan anonim", W / 2, 1652);
+    ctx.textAlign = "center";
+    ctx.fillText(head, W / 2, startY + 92);
     ctx.textAlign = "left";
   }
+  ctx.translate(MARGIN + inset, startY + (th === "sticker" ? CARD_HEAD : 0));
+  ctx.scale(sc, sc);
+  const vw = (W - 2 * (MARGIN + inset)) / sc; // lebar blok dalam satuan sebelum dikecilkan
+  let y = 0;
+  f.items.forEach((it, i) => {
+    drawItem(ctx, th, it, i, it.m.mine ? vw - it.w : 0, y);
+    y += it.h + gap;
+  });
+  ctx.restore();
+
+  if (!look.hideClass) drawSig(ctx, look);
   return cv;
 }
 
@@ -317,13 +523,26 @@ function canShareFiles(): boolean {
 }
 
 export function openShareSheet(inp: ShareInput): void {
-  let f = fit(inp.messages, false, false);
+  const savedTheme = store.get("sk_share_theme");
+  let theme: ShareTheme = SHARE_THEMES.some((t) => t.id === savedTheme) ? (savedTheme as ShareTheme) : "sticker";
   const many = false;
   let blobs: Blob[] = [];
   let urls: string[] = [];
   let seq = 0;
   let hide = false;
   let hideClass = false;
+  let nameVal = inp.title;
+  let clsVal = inp.className;
+  let timer: number | undefined;
+  const look = (): Look => ({
+    theme,
+    hide,
+    hideClass,
+    name: nameVal.trim() || inp.title,
+    cls: clsVal.trim() || inp.className,
+    kind: inp.kind,
+  });
+  let f = fit(inp.messages, look());
 
   const preview = h("div", { class: "share-box" }, loader());
   const makeChip = (label: string, ariaLabel: string, onToggle: (on: boolean) => void): HTMLButtonElement => {
@@ -348,18 +567,56 @@ export function openShareSheet(inp: ShareInput): void {
     );
     return chip;
   };
+  const later = (): void => {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => void paint(), 250);
+  };
+  const makeField = (label: string, value: string, max: number, onInput: (v: string) => void): { el: HTMLElement; input: HTMLInputElement } => {
+    const input = h("input", { class: "input share-input", type: "text", maxlength: String(max), value, autocomplete: "off", "aria-label": label });
+    input.addEventListener("input", () => {
+      onInput(input.value);
+      later();
+    });
+    return { el: h("label", { class: "share-field" }, h("span", null, label), input), input };
+  };
+  const nameField = makeField("Nama di gambar", nameVal, 24, (v) => (nameVal = v));
+  const clsField = makeField("Nama kelas", clsVal, 20, (v) => (clsVal = v));
   const toggle = makeChip("Tanpa nama", "Sembunyikan nama", (on) => {
     hide = on;
+    nameField.input.disabled = on;
     void paint();
   });
   const toggleClass = makeChip("Tanpa kelas", "Sembunyikan nama kelas", (on) => {
     hideClass = on;
+    clsField.input.disabled = on;
     void paint();
   });
-  const base =
-    (inp.className.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "pesan") +
+  const themeEls = new Map<ShareTheme, HTMLButtonElement>();
+  for (const t of SHARE_THEMES) {
+    const b = h(
+      "button",
+      {
+        class: "filter share-chip" + (t.id === theme ? " on" : ""),
+        type: "button",
+        "aria-pressed": String(t.id === theme),
+        onclick: () => {
+          theme = t.id;
+          store.set("sk_share_theme", t.id);
+          themeEls.forEach((el, id) => {
+            el.classList.toggle("on", id === theme);
+            el.setAttribute("aria-pressed", String(id === theme));
+          });
+          void paint();
+        },
+      },
+      h("span", null, t.label),
+    );
+    themeEls.set(t.id, b);
+  }
+  const base = (): string =>
+    (look().cls.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "pesan") +
     "-" + new Date().toISOString().slice(0, 10);
-  const nameOf = (i: number): string => `${base}${many ? "-" + (i + 1) : ""}.png`;
+  const nameOf = (i: number): string => `${base()}${many ? "-" + (i + 1) : ""}.png`;
 
   const onKey = (e: KeyboardEvent): void => {
     if (e.key === "Escape") {
@@ -369,6 +626,7 @@ export function openShareSheet(inp: ShareInput): void {
   };
   const close = (): void => {
     seq++;
+    window.clearTimeout(timer);
     window.removeEventListener("keydown", onKey, true);
     urls.forEach((u) => URL.revokeObjectURL(u));
     urls = [];
@@ -419,10 +677,10 @@ export function openShareSheet(inp: ShareInput): void {
     share.disabled = true;
     setChildren(preview, loader());
     try {
-      f = fit(inp.messages, hide, hideClass);
+      f = fit(inp.messages, look());
       leadEl.textContent = leadText();
       leadEl.classList.toggle("warn", f.dropped > 0);
-      const made = [await toBlob(drawImage(inp, hide, hideClass, f))];
+      const made = [await toBlob(drawImage(look(), f))];
       if (my !== seq) return;
       urls.forEach((u) => URL.revokeObjectURL(u));
       blobs = made;
@@ -473,6 +731,8 @@ export function openShareSheet(inp: ShareInput): void {
       { class: "card scroll share-card", role: "dialog", "aria-modal": "true", "aria-label": "Bagikan percakapan ke story" },
       h("div", { class: "share-head" }, h("div", { class: "share-head-t" }, h("h3", null, "Bagikan ke story"), leadEl), closeBtn),
       preview,
+      h("div", { class: "share-toggles share-themes", role: "group", "aria-label": "Gaya gambar" }, ...themeEls.values()),
+      h("div", { class: "share-fields" }, nameField.el, clsField.el),
       h("div", { class: "share-toggles", role: "group", "aria-label": "Opsi tampilan gambar" }, toggle, toggleClass),
       actions,
     ),

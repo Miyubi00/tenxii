@@ -98,17 +98,41 @@ export function viewHome(): void {
   const sawHomeTour = store.get(TOUR_KEYS.home) === "1";
   function paintBell(st: PushState): void {
     bellBtn.classList.toggle("on", st === "on");
-    bellBtn.classList.toggle("off", st === "off" || st === "ios-install");
-    bellDot.classList.toggle("hidden", st !== "on" && st !== "off" && st !== "ios-install");
+    bellBtn.classList.toggle("off", st === "off" || st === "ios-install" || st === "inapp");
+    bellDot.classList.toggle("hidden", st !== "on" && st !== "off" && st !== "ios-install" && st !== "inapp");
     bellDot.classList.toggle("on", st === "on");
     bellBtn.title = st === "on" ? "Notifikasi aktif" : st === "denied" ? "Notifikasi diblokir" : "Aktifkan notifikasi";
     bellBtn.setAttribute("aria-label", bellBtn.title);
   }
+  const pushHint = h("div");
+  function showPushHint(st: PushState): void {
+    if (store.get(TOUR_KEYS.pushHint) === "1") return;
+    let text = "";
+    if (st === "ios-install") text = "Di iPhone, pasang AnonTalk ke Layar Utama dulu supaya dapat notifikasi pesan.";
+    else if (st === "inapp") text = "Kamu membuka dari dalam aplikasi lain. Buka di Chrome/Safari supaya notifikasi bisa aktif.";
+    else return;
+    const closeBtn = h("button", { class: "push-hint-x", type: "button", "aria-label": "Tutup saran" }, icon("x"));
+    closeBtn.addEventListener("click", () => {
+      store.set(TOUR_KEYS.pushHint, "1");
+      pushHint.replaceChildren();
+    });
+    pushHint.replaceChildren(
+      h(
+        "div",
+        { class: "push-hint", role: "note" },
+        h("span", { class: "push-hint-ic" }, icon("bell")),
+        h("span", { class: "push-hint-tx" }, text),
+        btn("Caranya", { cls: "small", onclick: () => void openPushSheet(paintBell) }),
+        closeBtn,
+      ),
+    );
+  }
   void getPushState().then((st) => {
     if (state.view !== "home") return;
     paintBell(st);
+    showPushHint(st);
     if (!sawHomeTour || store.get(TOUR_KEYS.push) === "1") return;
-    if (st === "unsupported" || st === "unconfigured") return;
+    if (st === "unsupported" || st === "unconfigured" || st === "inapp" || st === "ios-old") return;
     if (st === "on") {
       store.set(TOUR_KEYS.push, "1");
       return;
@@ -120,7 +144,7 @@ export function viewHome(): void {
   const bar = topbar("Halo, " + (me.name.split(" ")[0] ?? me.name), bellBtn);
   bar.dataset.tour = "home-top";
   const tabs = h("div", { class: "tabs", "data-tour": "home-tabs" }, tabInbox, tabNew);
-  mount(bar, tabs, body);
+  mount(bar, pushHint, tabs, body);
   if (!sawHomeTour) {
     store.set(TOUR_KEYS.push, "1");
     tourOnce(TOUR_KEYS.home, HOME_TOUR);

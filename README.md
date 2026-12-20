@@ -72,6 +72,10 @@ App ini sudah mendukung PWA + Web Push (`manifest.webmanifest`, `sw.js`, `src/pu
 6. Siswa cukup menekan ikon **lonceng** di halaman Pesan → **Aktifkan notifikasi**.
    - **Android Chrome & desktop**: langsung jalan.
    - **iPhone/iPad (iOS 16.4+)**: wajib tekan **Share → Add to Home Screen** dulu, lalu buka AnonTalk dari ikon layar utama dan tekan lonceng.
+   - **Brave**: push dimatikan secara bawaan. Siswa pengguna Brave perlu membuka `brave://settings/privacy`, mengaktifkan **Use Google Services for Push Messaging**, lalu restart Brave (tidak jalan di Private Window).
+   - **Browser dalam aplikasi** (Instagram, WhatsApp, TikTok, dll.): tidak mendukung push. Aplikasi menampilkan tombol **Salin link** supaya dibuka di Chrome/Safari.
+   - **iOS di bawah 16.4**: tidak ada Web Push; aplikasi menampilkan petunjuk memperbarui iOS.
+   - **HP Xiaomi/Oppo/Vivo/Realme**: matikan penghemat baterai untuk browsernya agar notif tidak telat.
    - **Privasi**: saat ada pesan anonim masuk, judul notifikasi memakai **julukan** (tidak pernah nama asli pengirim). Saat logout atau reset QR, langganan push perangkat lama ikut terhapus otomatis.
 
 ### 6. Pakai
@@ -80,6 +84,9 @@ App ini sudah mendukung PWA + Web Push (`manifest.webmanifest`, `sw.js`, `src/pu
 3. **Reset password siswa**: cari namanya di daftar, klik **Reset**, tunjukkan QR ke siswa. Layar admin menampilkan status: menunggu scan, sudah di-scan, selesai.
 
 > QR berisi alamat website tempat admin membuka panel. Kalau admin membuka dari `localhost`, QR akan mengarah ke localhost dan tidak bisa dibuka HP siswa.
+
+## Gaya story
+Di sheet **Bagikan ke story** ada 3 gaya (Sticker, Catatan, Komik; pilihan terakhir diingat di perangkat), kolom **Nama di gambar** dan **Nama kelas** yang bisa diubah, serta opsi menyembunyikan keduanya. Tanda tangan di bawah nama kelas selalu bertuliskan "AnonTalk". Kode gambar ada di `src/share.ts`.
 
 ## Keamanan
 - Password disimpan sebagai hash bcrypt. Admin tidak bisa melihatnya.

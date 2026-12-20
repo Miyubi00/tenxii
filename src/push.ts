@@ -3,7 +3,15 @@ import { btn, h, toast } from "./dom";
 import { icon } from "./icons";
 import { state } from "./state";
 
-export type PushState = "unsupported" | "unconfigured" | "ios-install" | "denied" | "on" | "off";
+export type PushState =
+  | "unsupported"
+  | "unconfigured"
+  | "inapp"
+  | "ios-old"
+  | "ios-install"
+  | "denied"
+  | "on"
+  | "off";
 
 let swRegPromise: Promise<ServiceWorkerRegistration | null> | null = null;
 let messageBound = false;
@@ -32,6 +40,50 @@ function isStandalone(): boolean {
 
 function isIosNeedsInstall(): boolean {
   return isIos() && !isStandalone();
+}
+
+/** Browser bawaan aplikasi lain (Instagram, WhatsApp, TikTok, dll.): tidak mendukung push. */
+function isInAppBrowser(): boolean {
+  const ua = navigator.userAgent || "";
+  if (/FBAN|FBAV|FB_IAB|Instagram|Line\/|MicroMessenger|TikTok|musical_ly|Bytedance|Snapchat|Twitter|WhatsApp|Telegram/i.test(ua)) {
+    return true;
+  }
+  // Android WebView menandai dirinya dengan "; wv)".
+  if (/Android/i.test(ua) && /; wv\)/.test(ua)) return true;
+  // WebView iOS tidak punya token "Safari/" (aplikasi layar utama dikecualikan).
+  if (isIos() && !isStandalone() && !/Safari\//.test(ua)) return true;
+  return false;
+}
+
+/** iOS/iPadOS di bawah 16.4 tidak punya Web Push sama sekali. */
+function isIosTooOld(): boolean {
+  const m = /OS (\d+)[_.](\d+)/.exec(navigator.userAgent || "");
+  if (!isIos() || !m) return false; // iPadOS mode desktop tidak menyebut versi: anggap boleh
+  const major = Number(m[1]);
+  const minor = Number(m[2]);
+  return major < 16 || (major === 16 && minor < 4);
+}
+
+function isBrave(): boolean {
+  return !!(navigator as Navigator & { brave?: unknown }).brave;
+}
+
+/** Terjemahkan kegagalan pendaftaran push (mis. "push service error") jadi petunjuk yang jelas. */
+function subscribeErrorMessage(e: unknown): string {
+  const name = e instanceof DOMException ? e.name : "";
+  if (name === "AbortError") {
+    if (isBrave()) {
+      return "Brave memblokir layanan push. Buka brave://settings/privacy, aktifkan \"Use Google Services for Push Messaging\", restart Brave, lalu coba lagi.";
+    }
+    return "Layanan push browser tidak bisa dihubungi. Pastikan internet aktif dan bukan di mode private/incognito, lalu coba lagi. Browser tanpa layanan Google (mis. Chromium murni) juga tidak didukung.";
+  }
+  if (name === "NotAllowedError") {
+    return "Izin notifikasi belum diberikan. Cek pengaturan situs di browser, lalu coba lagi.";
+  }
+  if (name === "InvalidStateError") {
+    return "Langganan notifikasi lama bentrok. Muat ulang halaman lalu coba lagi.";
+  }
+  return e instanceof Error && e.message ? e.message : "Gagal mengaktifkan notifikasi.";
 }
 
 function vapidKey(): string {
@@ -90,6 +142,8 @@ export function initPush(onOpenChat: (convId: string) => void): void {
 }
 
 export async function getPushState(): Promise<PushState> {
+  if (isInAppBrowser()) return "inapp";
+  if (isIosTooOld()) return "ios-old";
   if (isIosNeedsInstall()) return "ios-install";
   if (!isPushSupported()) return "unsupported";
   if (!vapidKey()) return "unconfigured";
@@ -133,6 +187,8 @@ export async function syncPushSubscription(): Promise<void> {
 }
 
 export async function enablePush(): Promise<PushState> {
+  if (isInAppBrowser()) return "inapp";
+  if (isIosTooOld()) return "ios-old";
   if (isIosNeedsInstall()) return "ios-install";
   if (!isPushSupported()) throw new Error("Browser ini belum mendukung notifikasi push.");
   const pub = vapidKey();
@@ -161,10 +217,14 @@ export async function enablePush(): Promise<PushState> {
     }
   }
   if (!sub) {
-    sub = await reg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: b64UrlToBytes(pub),
-    });
+    try {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: b64UrlToBytes(pub),
+      });
+    } catch (e) {
+      throw new Error(subscribeErrorMessage(e));
+    }
   }
   await saveSubscription(sub);
   return "on";
@@ -276,11 +336,40 @@ export async function openPushSheet(onChange?: (st: PushState) => void): Promise
           else if (next === "denied") toast("Izin notifikasi diblokir browser", "bad");
           render(next);
         } catch (e) {
-          toast(errMsg(e), "bad");
+          const msg = errMsg(e);
+          toast(msg, "bad");
+          statusEl.textContent = msg; // toast cepat hilang, petunjuknya tetap tampil di sheet
           setBtnLoading(onBtn, false, "bell", "Aktifkan notifikasi", "Mengaktifkan…");
         }
       });
       actionWrap.replaceChildren(closeBtn, onBtn);
+      return;
+    }
+
+    if (st === "inapp") {
+      pillEl.className = "badge";
+      pillEl.textContent = "Buka di browser";
+      statusEl.textContent =
+        "Kamu membuka AnonTalk dari dalam aplikasi lain (Instagram, WhatsApp, TikTok, dll.), dan browser bawaannya tidak mendukung notifikasi. Salin link, lalu buka di Chrome (Android) atau Safari (iPhone).";
+      const copyBtn = btn("Salin link", { cls: "pink grow", icon: "copy" });
+      copyBtn.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(location.href);
+          toast("Link disalin. Tempel di Chrome/Safari.", "good");
+        } catch {
+          toast("Gagal menyalin. Salin alamat dari kolom URL secara manual.", "bad");
+        }
+      });
+      actionWrap.replaceChildren(closeBtn, copyBtn);
+      return;
+    }
+
+    if (st === "ios-old") {
+      pillEl.className = "badge";
+      pillEl.textContent = "iOS terlalu lama";
+      statusEl.textContent =
+        "Notifikasi push butuh iOS/iPadOS 16.4 atau lebih baru. Perbarui lewat Pengaturan → Umum → Pembaruan Software. Sementara itu pesan baru tetap muncul di dalam aplikasi.";
+      actionWrap.replaceChildren(btn("Mengerti", { cls: "mint block", onclick: close }));
       return;
     }
 
@@ -313,7 +402,7 @@ export async function openPushSheet(onChange?: (st: PushState) => void): Promise
 
     pillEl.className = "badge";
     pillEl.textContent = "Tidak didukung";
-    statusEl.textContent = "Browser ini belum mendukung Web Push notification. Coba pakai Chrome, Edge, atau Safari terbaru.";
+    statusEl.textContent = "Browser ini belum mendukung Web Push notification. Coba buka di Chrome, Edge, Firefox, atau Safari terbaru (bukan mode private).";
     actionWrap.replaceChildren(closeBtn);
   };
 
