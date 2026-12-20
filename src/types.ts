@@ -48,6 +48,7 @@ export interface Thread {
   conv: { id: string; kind: ConvKind; title: string; favorite: boolean };
   messages: Message[];
   peer_read: number;
+  has_more?: boolean | null;
 }
 
 export interface LoginResult {

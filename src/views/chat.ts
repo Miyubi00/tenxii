@@ -59,6 +59,8 @@ const SELECT_TOUR: TourStep[] = [
  * Layar chat. Hemat data: setelah muat awal, server hanya mengirim pesan BARU
  * (p_after = id pesan terakhir) dan jeda polling melebar bila sepi.
  */
+const MAX_MSGS = 150;
+
 export async function viewChat(convId: string): Promise<void> {
   stopPoll();
   state.view = "chat";
@@ -66,10 +68,18 @@ export async function viewChat(convId: string): Promise<void> {
   document.title = "AnonTalk";
 
   let lastId = 0;
+  let firstId = 0;
+  let hasMore = false;
+  let loadingOlder = false;
   let peerRead = 0;
   let first = true;
   const receipt = h("div", { class: "receipt hidden", "aria-live": "polite" }, "Terlihat");
-  const all: Message[] = []; // simpanan pesan untuk dibagikan sebagai gambar
+  const olderBtn = h(
+    "button",
+    { class: "btn ghost small older-btn hidden", type: "button", onclick: () => void loadOlder() },
+    "Muat pesan lebih lama",
+  );
+  const all: Message[] = []; // simpanan pesan (dibatasi agar hemat RAM di HP 2 GB)
   let meta: { title: string; kind: ConvKind } | null = null;
   // mode pilih pesan untuk dibagikan sebagai story
   const bubbles = new Map<number, HTMLElement>();
@@ -210,6 +220,15 @@ export async function viewChat(convId: string): Promise<void> {
       void load().catch(() => undefined);
     }, 50);
   }
+  const onLeave = (): void => {
+    window.clearTimeout(reloadTimer);
+    reloadTimer = undefined;
+    window.removeEventListener("hashchange", onLeave);
+    window.removeEventListener("popstate", onLeave);
+  };
+  window.addEventListener("hashchange", onLeave);
+  window.addEventListener("popstate", onLeave);
+  back.addEventListener("click", onLeave);
   setRealtimeHandler((e) => {
     if (e.type === "status") {
       if (e.connected) scheduleLoad();
@@ -308,13 +327,69 @@ export async function viewChat(convId: string): Promise<void> {
     return changed;
   }
 
-  // Pemuatan diserialkan: polling dan kirim pesan tidak boleh berjalan bersamaan
-  // (kalau bersamaan, pesan baru bisa tampil dobel).
+  function syncOlderBtn(): void {
+    olderBtn.classList.toggle("hidden", !hasMore);
+    olderBtn.disabled = loadingOlder;
+    olderBtn.textContent = loadingOlder ? "Memuat…" : "Muat pesan lebih lama";
+  }
+
+  function trimOld(): void {
+    if (selecting || all.length <= MAX_MSGS) return;
+    const removed = all.splice(0, all.length - MAX_MSGS);
+    for (const m of removed) {
+      const el = bubbles.get(m.id);
+      if (el) {
+        el.remove();
+        bubbles.delete(m.id);
+      }
+      picked.delete(m.id);
+    }
+    firstId = all[0]?.id ?? 0;
+    hasMore = true;
+    syncOlderBtn();
+  }
+
+  // Pemuatan diserialkan: polling, kirim pesan, dan muat lebih lama tidak boleh bersamaan.
   let chain: Promise<unknown> = Promise.resolve();
   function load(): Promise<boolean> {
     const p = chain.then(doLoad, doLoad);
     chain = p.catch(() => undefined);
     return p;
+  }
+
+  function loadOlder(): Promise<void> {
+    if (loadingOlder || !hasMore || firstId <= 0) return Promise.resolve();
+    const p = chain.then(doLoadOlder, doLoadOlder);
+    chain = p.catch(() => undefined);
+    return p;
+  }
+
+  async function doLoadOlder(): Promise<void> {
+    if (loadingOlder || !hasMore || firstId <= 0) return;
+    if (state.view !== "chat" || state.convId !== convId) return;
+    loadingOlder = true;
+    syncOlderBtn();
+    try {
+      const d = await call<Thread>("app_thread", { p_conv: convId, p_before: firstId });
+      if (state.view !== "chat" || state.convId !== convId) return;
+      const fresh = d.messages.filter((m) => !bubbles.has(m.id));
+      if (fresh.length) {
+        const prevH = msgs.scrollHeight;
+        const prevTop = msgs.scrollTop;
+        all.unshift(...fresh);
+        const frag = document.createDocumentFragment();
+        frag.append(...fresh.map(bubble));
+        olderBtn.after(frag);
+        firstId = all[0]!.id;
+        msgs.scrollTop = prevTop + (msgs.scrollHeight - prevH);
+      }
+      hasMore = Boolean(d.has_more);
+    } catch (e) {
+      toast(errMsg(e), "bad");
+    } finally {
+      loadingOlder = false;
+      syncOlderBtn();
+    }
   }
 
   /** true bila ada pesan baru atau status baca berubah. */
@@ -346,17 +421,27 @@ export async function viewChat(convId: string): Promise<void> {
             ? "Balasanmu tidak anonim. Pengirim tahu itu kamu."
             : "Kamu tetap anonim."),
         ),
+        olderBtn,
       );
+    }
+    if (typeof d.has_more === "boolean") {
+      hasMore = d.has_more;
+      syncOlderBtn();
     }
 
     if (d.messages.length) {
       const hadAny = lastId > 0;
       const mineNew = d.messages.some((m) => m.mine);
-      all.push(...d.messages);
-      msgs.append(...d.messages.map(bubble));
-      lastId = d.messages[d.messages.length - 1]!.id;
-      stick = !hadAny || nearBottomAtStart || mineNew;
-      changed = true;
+      const fresh = d.messages.filter((m) => !bubbles.has(m.id));
+      if (fresh.length) {
+        all.push(...fresh);
+        msgs.append(...fresh.map(bubble));
+        firstId = all[0]!.id;
+        lastId = all[all.length - 1]!.id;
+        stick = !hadAny || nearBottomAtStart || mineNew;
+        if (stick) trimOld();
+        changed = true;
+      }
     }
     if (d.peer_read > peerRead) {
       peerRead = d.peer_read;

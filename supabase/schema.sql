@@ -822,26 +822,79 @@ begin
   ), '[]'::json);
 end $$;
 
--- Isi percakapan. p_after = id pesan terakhir yang sudah dimiliki klien
--- (0 = ambil 100 pesan terakhir). Hanya pesan baru yang dikirim = hemat.
+-- Isi percakapan.
+--   * p_after = 0, p_before = null : ambil 100 pesan terakhir (muat awal).
+--   * p_after > 0                  : ambil pesan baru (hemat data).
+--   * p_before > 0                 : ambil 50 pesan lebih lama sebelum id tsb.
 -- peer_read = id pesan SAYA terbaru yang sudah dibaca lawan bicara.
-create or replace function public.app_thread(p_token uuid, p_conv uuid, p_after bigint default 0)
+drop function if exists public.app_thread(uuid, uuid, bigint);
+create or replace function public.app_thread(
+  p_token uuid,
+  p_conv uuid,
+  p_after bigint default 0,
+  p_before bigint default null
+)
 returns json language plpgsql security definer
 set search_path = public, extensions as $$
 declare
   me uuid := _me(p_token);
   c conversations%rowtype;
   v_title text;
+  v_msgs json := '[]'::json;
+  v_has_more boolean := null;
+  v_count int := 0;
 begin
   select * into c from conversations
    where id = p_conv and (sender_id = me or recipient_id = me);
   if not found then raise exception 'PERCAKAPAN_TIDAK_ADA'; end if;
 
-  update messages set read_at = now()
-   where conversation_id = c.id and author_id <> me and read_at is null;
+  if p_before is null then
+    update messages set read_at = now()
+     where conversation_id = c.id and author_id <> me and read_at is null;
+  end if;
 
   v_title := case when c.recipient_id = me then c.alias
                   else (select name from students where id = c.recipient_id) end;
+
+  if p_before is not null and p_before > 0 then
+    with raw as (
+      select m.id, m.body, m.created_at, (m.author_id = me) as mine,
+             row_number() over (order by m.id desc) as rn
+        from messages m
+       where m.conversation_id = c.id and m.id < p_before
+       order by m.id desc
+       limit 51
+    )
+    select count(*),
+           coalesce(json_agg(json_build_object('id', r.id, 'body', r.body, 'created_at', r.created_at, 'mine', r.mine) order by r.id) filter (where r.rn <= 50), '[]'::json)
+      into v_count, v_msgs
+      from raw r;
+    v_has_more := v_count > 50;
+  elsif coalesce(p_after, 0) = 0 then
+    with raw as (
+      select m.id, m.body, m.created_at, (m.author_id = me) as mine,
+             row_number() over (order by m.id desc) as rn
+        from messages m
+       where m.conversation_id = c.id
+       order by m.id desc
+       limit 101
+    )
+    select count(*),
+           coalesce(json_agg(json_build_object('id', r.id, 'body', r.body, 'created_at', r.created_at, 'mine', r.mine) order by r.id) filter (where r.rn <= 100), '[]'::json)
+      into v_count, v_msgs
+      from raw r;
+    v_has_more := v_count > 100;
+  else
+    select coalesce(json_agg(x order by x.id), '[]'::json)
+      into v_msgs
+      from (
+        select m.id, m.body, m.created_at, (m.author_id = me) as mine
+          from messages m
+         where m.conversation_id = c.id and m.id > p_after
+         order by m.id asc
+         limit 100
+      ) x;
+  end if;
 
   return json_build_object(
     'conv', json_build_object(
@@ -853,16 +906,8 @@ begin
     'peer_read', coalesce((select max(m.id) from messages m
                             where m.conversation_id = c.id and m.author_id = me
                               and m.read_at is not null), 0),
-    'messages', coalesce((
-      select json_agg(x order by x.id)
-        from (
-          select m.id, m.body, m.created_at, (m.author_id = me) as mine
-            from messages m
-           where m.conversation_id = c.id and m.id > coalesce(p_after, 0)
-           order by case when coalesce(p_after, 0) = 0 then -m.id else m.id end
-           limit 100
-        ) x
-    ), '[]'::json)
+    'has_more', v_has_more,
+    'messages', v_msgs
   );
 end $$;
 
@@ -1021,7 +1066,7 @@ grant execute on function public.app_students(uuid)                     to anon,
 grant execute on function public.app_start(uuid, uuid, text)            to anon, authenticated;
 grant execute on function public.app_post(uuid, uuid, text)             to anon, authenticated;
 grant execute on function public.app_inbox(uuid)                        to anon, authenticated;
-grant execute on function public.app_thread(uuid, uuid, bigint)         to anon, authenticated;
+grant execute on function public.app_thread(uuid, uuid, bigint, bigint) to anon, authenticated;
 grant execute on function public.app_favorite(uuid, uuid, boolean)       to anon, authenticated;
 grant execute on function public.app_push_save(uuid, text, text, text)  to anon, authenticated;
 grant execute on function public.app_push_delete(uuid, text)            to anon, authenticated;
