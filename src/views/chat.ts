@@ -80,9 +80,12 @@ const KINDS: ReactKind[] = ["heart", "laugh", "wow", "like"];
 /** Pesan yang sedang / gagal dikirim (tampil langsung sebelum server menjawab). */
 interface Pending {
   text: string;
-  el: HTMLElement;
+  el: HTMLElement; // gelembung pesan
+  wrap: HTMLElement; // pembungkus: gelembung + tombol ulang + baris gagal
   st: HTMLElement;
-  fail: HTMLElement;
+  fail: HTMLElement; // baris merah di bawah gelembung
+  failTx: HTMLElement;
+  again: HTMLElement; // tombol ulang di samping gelembung
   at: number; // waktu dibuat (ms), dipakai outbox
   baseId: number; // id pesan terakhir saat dibuat, untuk mengecek apakah ternyata sudah masuk
   tried: boolean;
@@ -304,12 +307,22 @@ export async function viewChat(convId: string): Promise<void> {
 
   function addPending(text: string, at = Date.now()): Pending {
     const st = h("span", { class: "pst" }, "Mengirim…");
-    const fail = h("div", { class: "pfail hidden" });
-    const el = h("div", { class: "bubble mine pending" }, text, h("div", { class: "time" }, clock(new Date(at).toISOString()), st), fail);
-    const p: Pending = { text, el, st, fail, at, baseId: lastId, tried: false, failed: false };
+    const el = h("div", { class: "bubble mine pending" }, text, h("div", { class: "time" }, clock(new Date(at).toISOString()), st));
+    const again = h(
+      "button",
+      { class: "pact hidden", type: "button", "aria-label": "Kirim ulang pesan", title: "Kirim ulang" },
+      icon("refresh"),
+    );
+    const failTx = h("span", { class: "pfail-tx" }, "Gagal terkirim");
+    const failDel = h("button", { class: "pfail-del", type: "button" }, "Hapus");
+    const fail = h("div", { class: "pfail hidden", role: "alert" }, failTx, failDel);
+    const wrap = h("div", { class: "pwrap" }, again, el, fail);
+    const p: Pending = { text, el, wrap, st, fail, failTx, again, at, baseId: lastId, tried: false, failed: false };
+    again.addEventListener("click", () => retry(p));
+    failDel.addEventListener("click", () => discard(p));
     pendings.add(p);
     syncOutbox();
-    msgs.append(el);
+    msgs.append(wrap);
     paintReceipts();
     toBottom(true);
     return p;
@@ -318,24 +331,16 @@ export async function viewChat(convId: string): Promise<void> {
   function setPendingState(p: Pending, mode: "sending" | "failed", err = ""): void {
     p.failed = mode === "failed";
     p.el.classList.toggle("pending", mode === "sending");
-    p.el.classList.toggle("failed", mode === "failed");
     if (mode === "sending") {
       p.st.textContent = "Mengirim…";
       p.fail.classList.add("hidden");
-      p.fail.replaceChildren();
+      p.again.classList.add("hidden");
       return;
     }
     p.st.textContent = "Belum terkirim";
+    p.failTx.title = err || "Gagal mengirim."; // alasan lengkap saat kursor diarahkan
     p.fail.classList.remove("hidden");
-    p.fail.replaceChildren(
-      h("div", { class: "pfail-msg", role: "alert" }, err || "Gagal mengirim."),
-      h(
-        "div",
-        { class: "pfail-acts" },
-        btn("Coba lagi", { cls: "small pink", icon: "refresh", onclick: () => retry(p) }),
-        btn("Hapus", { cls: "small ghost", icon: "trash", onclick: () => discard(p) }),
-      ),
-    );
+    p.again.classList.remove("hidden");
   }
 
   /** Apakah pesan ini ternyata sudah masuk ke server (mis. balasan hilang saat sinyal jelek)? */
@@ -361,7 +366,7 @@ export async function viewChat(convId: string): Promise<void> {
   }
 
   function settle(p: Pending): void {
-    p.el.remove();
+    p.wrap.remove();
     pendings.delete(p);
     syncOutbox();
     paintReceipts();
@@ -402,7 +407,7 @@ export async function viewChat(convId: string): Promise<void> {
   }
 
   function discard(p: Pending): void {
-    p.el.remove();
+    p.wrap.remove();
     pendings.delete(p);
     syncOutbox();
     if (!ta.value.trim()) {
