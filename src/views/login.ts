@@ -58,9 +58,14 @@ export function viewLogin(msg?: string): void {
     autocorrect: "off", spellcheck: "false", placeholder: "contoh: budi", required: true,
   });
   const pass = passwordField("Password", "current-password", "password dari admin");
-  const submit = btn("Masuk", { cls: "pink block", type: "submit", icon: "logout" });
+  const submit = btn("Masuk", { cls: "pink primary", type: "submit", icon: "logout" });
   const label = submit.querySelector("span")!;
-  const qrBtn = btn("Lupa password? Scan QR", { cls: "ghost block", icon: "qr", onclick: () => openQrScanner() });
+  const qrBtn = h(
+    "button",
+    { class: "auth-alt", type: "button", onclick: () => openQrScanner() },
+    icon("qr"),
+    h("span", null, "Lupa password? Scan QR"),
+  );
   qrBtn.dataset.tour = "login-qr";
 
   const form = h(
@@ -106,17 +111,17 @@ export function viewLogin(msg?: string): void {
       { class: "center" },
       h(
         "div",
-        { class: "wrap" },
+        { class: "wrap auth" },
         brand(`${cfg.CLASS_NAME ?? "Kelas"} · pesan anonim`),
         h(
           "div",
           { class: "card" },
+          h("h2", { class: "auth-title" }, "Masuk ke akunmu"),
           msg ? h("div", { class: "err", role: "alert" }, msg) : null,
           form,
-          h("div", { class: "gap" }),
           qrBtn,
-          h("p", { class: "muted fine" }, "Akun dari admin kelas."),
         ),
+        h("p", { class: "auth-note" }, "Akun dari admin kelas."),
       ),
     ),
   );

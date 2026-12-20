@@ -144,6 +144,31 @@ h1,h2,h3{font-weight:800;line-height:1.15}
 .logo .mark .ic{width:40px;height:40px}
 .logo h1{font-size:2.4rem;letter-spacing:-.02em;text-shadow:3px 3px 0 var(--yellow)}
 .logo p{margin-top:6px;color:var(--soft);font-weight:600}
+
+/* Hierarki layar masuk: merek > judul kartu > label > isian > aksi utama > aksi sampingan. */
+.auth{max-width:420px;margin:0 auto}
+.auth .logo{margin-bottom:22px}
+.auth .logo .mark{width:70px;height:70px;border-radius:22px}
+.auth .logo .mark .ic{width:34px;height:34px}
+.auth .logo h1{font-size:2.05rem}
+.auth .logo p{font-size:.92rem}
+.auth .card{padding:22px 20px 20px}
+.auth-title{font-size:1.1rem;margin-bottom:18px}
+.auth .field{margin-bottom:16px}
+.auth .field>span{font-size:.76rem;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--soft);margin-bottom:6px}
+.auth .input{border-width:2px;border-radius:12px;padding:12px 14px;font-weight:700}
+.auth .input::placeholder{font-weight:500;color:#9b98b5}
+.auth .input:focus{box-shadow:2px 2px 0 var(--ink)}
+.auth .pw .input{padding-right:48px}
+.auth .eye{width:36px;height:36px;right:5px;border-radius:9px}
+.auth .btn.primary{width:100%;margin-top:10px;padding:14px 18px;font-size:1.05rem;box-shadow:4px 4px 0 var(--ink)}
+.auth-alt{
+  display:flex;align-items:center;justify-content:center;gap:8px;width:100%;margin-top:20px;padding:16px 8px 4px;
+  border-top:2px dashed var(--line);font-size:.9rem;font-weight:700;color:var(--soft);
+}
+.auth-alt span{text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:2px}
+.auth-alt:hover{color:var(--ink)}
+.auth-note{margin-top:16px;font-size:.84rem;text-align:center;color:var(--soft)}
 .step-ic{
   width:56px;height:56px;margin-bottom:12px;display:grid;place-items:center;background:var(--mint);
   border:3px solid var(--ink);border-radius:18px;box-shadow:2px 2px 0 var(--ink);
