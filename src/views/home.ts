@@ -3,7 +3,7 @@ import { avatar, btn, emptyState, h, loader, mount, poll, setChildren, stopPoll,
 import { icon } from "../icons";
 import { setRealtimeHandler } from "../realtime";
 import { getPushState, openPushSheet, type PushState } from "../push";
-import { state, views } from "../state";
+import { state, store, views } from "../state";
 import { TOUR_KEYS, tourOnce, type TourStep } from "../tour";
 import type { InboxItem, Student } from "../types";
 import { topbar } from "./common";
@@ -27,7 +27,50 @@ const HOME_TOUR: TourStep[] = [
     title: "Cari & saring pesan",
     body: "Kalau percakapan sudah banyak, pakai kolom cari dan filter Semua / Anonim / Kamu di tab Pesan.",
   },
+  {
+    target: '[data-tour="home-bell"]',
+    icon: "bell",
+    title: "Jangan kelewatan pesan",
+    body: "Tekan ikon lonceng ini buat mengaktifkan notifikasi. Pesan masuk tetap dikasih tahu walau tab atau browser sudah ditutup.",
+  },
 ];
+
+/** Tur khusus untuk pengguna lama yang belum mengenal fitur notifikasi push. */
+function pushTour(st: PushState): TourStep[] {
+  if (st === "ios-install") {
+    return [
+      {
+        target: '[data-tour="home-bell"]',
+        icon: "bell",
+        title: "Baru! Notifikasi pesan",
+        body: "Di iPhone/iPad, notifikasi saat browser ditutup butuh pasang dulu: tekan Bagikan (Share) → Tambah ke Layar Utama (Add to Home Screen), lalu buka dari sana.",
+      },
+      {
+        icon: "eyeOff",
+        title: "Tetap rahasia",
+        body: "Setelah dibuka dari layar utama, tekan ikon lonceng buat mengaktifkan notifikasi. Nama asli pengirim anonim tetap dirahasiakan.",
+      },
+    ];
+  }
+  return [
+    {
+      target: '[data-tour="home-bell"]',
+      icon: "bell",
+      title: "Baru! Notifikasi pesan",
+      body: "Sekarang ada notifikasi saat pesan masuk, termasuk waktu tab atau browser sudah ditutup. Tekan ikon lonceng ini buat mengaktifkannya.",
+    },
+    {
+      icon: "eyeOff",
+      title: "Tetap rahasia",
+      body: "Notifikasi untuk pesan anonim masuk cuma menampilkan julukan pengirim. Nama aslinya tetap tidak kelihatan.",
+    },
+    {
+      icon: "send",
+      title: "Ketuk buat langsung balas",
+      body: "Kalau ada notifikasi masuk, tinggal ketuk buat langsung buka obrolan. Kamu bisa matikan kapan saja lewat ikon lonceng yang sama.",
+    },
+  ];
+}
 
 export function viewHome(): void {
   stopPoll();
@@ -46,11 +89,13 @@ export function viewHome(): void {
       type: "button",
       "aria-label": "Notifikasi pesan",
       title: "Notifikasi pesan",
+      "data-tour": "home-bell",
       onclick: () => void openPushSheet(paintBell),
     },
     icon("bell"),
     bellDot,
   );
+  const sawHomeTour = store.get(TOUR_KEYS.home) === "1";
   function paintBell(st: PushState): void {
     bellBtn.classList.toggle("on", st === "on");
     bellBtn.classList.toggle("off", st === "off" || st === "ios-install");
@@ -59,13 +104,27 @@ export function viewHome(): void {
     bellBtn.title = st === "on" ? "Notifikasi aktif" : st === "denied" ? "Notifikasi diblokir" : "Aktifkan notifikasi";
     bellBtn.setAttribute("aria-label", bellBtn.title);
   }
-  void getPushState().then(paintBell);
+  void getPushState().then((st) => {
+    if (state.view !== "home") return;
+    paintBell(st);
+    if (!sawHomeTour || store.get(TOUR_KEYS.push) === "1") return;
+    if (st === "unsupported" || st === "unconfigured") return;
+    if (st === "on") {
+      store.set(TOUR_KEYS.push, "1");
+      return;
+    }
+    if (document.querySelector(".sheet")) return;
+    tourOnce(TOUR_KEYS.push, pushTour(st));
+  });
 
   const bar = topbar("Halo, " + (me.name.split(" ")[0] ?? me.name), bellBtn);
   bar.dataset.tour = "home-top";
   const tabs = h("div", { class: "tabs", "data-tour": "home-tabs" }, tabInbox, tabNew);
   mount(bar, tabs, body);
-  tourOnce(TOUR_KEYS.home, HOME_TOUR);
+  if (!sawHomeTour) {
+    store.set(TOUR_KEYS.push, "1");
+    tourOnce(TOUR_KEYS.home, HOME_TOUR);
+  }
 
   type KindFilter = typeof state.inboxFilter;
   const savedFilter: KindFilter = state.inboxFilter;
