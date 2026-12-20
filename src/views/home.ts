@@ -96,7 +96,6 @@ export function viewHome(): void {
     icon("bell"),
     bellDot,
   );
-  const sawHomeTour = store.get(TOUR_KEYS.home) === "1";
   function paintBell(st: PushState): void {
     bellBtn.classList.toggle("on", st === "on");
     bellBtn.classList.toggle("off", st === "off" || st === "ios-install" || st === "inapp");
@@ -132,7 +131,7 @@ export function viewHome(): void {
     if (state.view !== "home") return;
     paintBell(st);
     showPushHint(st);
-    if (!sawHomeTour || store.get(TOUR_KEYS.push) === "1") return;
+    if (store.get(TOUR_KEYS.home) !== "1" || store.get(TOUR_KEYS.push) === "1") return;
     if (st === "unsupported" || st === "unconfigured" || st === "inapp" || st === "ios-old") return;
     if (st === "on") {
       store.set(TOUR_KEYS.push, "1");
@@ -146,10 +145,6 @@ export function viewHome(): void {
   bar.dataset.tour = "home-top";
   const tabs = h("div", { class: "tabs", "data-tour": "home-tabs" }, tabInbox, tabNew);
   mount(bar, pushHint, tabs, body);
-  if (!sawHomeTour) {
-    store.set(TOUR_KEYS.push, "1");
-    tourOnce(TOUR_KEYS.home, HOME_TOUR);
-  }
 
   type KindFilter = typeof state.inboxFilter;
   const savedFilter: KindFilter = state.inboxFilter;
@@ -304,6 +299,20 @@ export function viewHome(): void {
     setChildren(listBox, h("div", { class: "list" }, items.map(row)));
   }
 
+  /**
+   * Tur beranda menunjuk daftar, kolom cari, dan filter yang baru ada setelah
+   * ada percakapan. Jadi tur ditunda sampai pesan pertama terkirim/masuk dan
+   * pengguna kembali ke tab Pesan.
+   */
+  function maybeHomeTour(): void {
+    if (store.get(TOUR_KEYS.home) === "1") return;
+    if (state.view !== "home" || state.tab !== "inbox") return;
+    if (!inbox?.length) return;
+    if (document.querySelector(".sheet, .tour, .pushask")) return;
+    store.set(TOUR_KEYS.push, "1"); // pengguna baru: tur notifikasi tidak perlu lagi
+    tourOnce(TOUR_KEYS.home, HOME_TOUR);
+  }
+
   function paintInbox(): void {
     paintTabs();
     if (state.tab !== "inbox") { toolsMounted = false; return; }
@@ -326,6 +335,7 @@ export function viewHome(): void {
       revealChip(state.inboxFilter);
     }
     paintList();
+    maybeHomeTour();
   }
 
   let askedIncoming = false;

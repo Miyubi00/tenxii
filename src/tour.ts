@@ -39,7 +39,12 @@ export function tourOnce(key: string, steps: TourStep[]): void {
   startTour(steps);
 }
 
-export function startTour(steps: TourStep[]): void {
+export function startTour(input: TourStep[]): void {
+  if (!input.length) return;
+  // Langkah yang menunjuk elemen yang belum tampil di layar dilewati, supaya
+  // kartu penjelasan tidak muncul sendiri tanpa sorotan (mis. kolom cari yang
+  // baru ada setelah ada percakapan).
+  const steps = input.filter((s) => !s.target || document.querySelector(s.target));
   if (!steps.length) return;
   endTour();
 
