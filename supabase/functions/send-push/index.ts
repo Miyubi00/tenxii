@@ -170,11 +170,13 @@ interface ResolvedNotification {
 }
 
 function restHeaders(serviceKey: string): Record<string, string> {
-  return {
+  const headers: Record<string, string> = {
     apikey: serviceKey,
-    Authorization: `Bearer ${serviceKey}`,
     "Content-Type": "application/json",
   };
+  // Key baru "sb_secret_..." bukan JWT, jadi tidak boleh dikirim lewat Authorization.
+  if (!serviceKey.startsWith("sb_")) headers["Authorization"] = `Bearer ${serviceKey}`;
+  return headers;
 }
 
 function truncateBody(raw: string): string {
@@ -284,7 +286,9 @@ if (typeof Deno !== "undefined" && typeof Deno.serve === "function") {
       { headers: restHeaders(serviceKey) },
     );
     if (!subRes.ok) {
-      return new Response(JSON.stringify({ ok: false, error: "Gagal mengambil langganan push." }), {
+      const detail = (await subRes.text().catch(() => "")).slice(0, 200);
+      console.error("push_subscriptions fetch failed:", subRes.status, detail);
+      return new Response(JSON.stringify({ ok: false, error: "Gagal mengambil langganan push.", status: subRes.status }), {
         status: 502,
         headers: { "Content-Type": "application/json" },
       });

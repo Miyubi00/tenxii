@@ -190,6 +190,10 @@ revoke all on table public.students, public.sessions, public.login_attempts,
   public.reset_tokens, public.push_subscriptions, public.push_config
   from anon, authenticated;
 
+-- Edge Function send-push memakai service_role untuk membaca/membersihkan langganan.
+grant select, delete on table public.push_subscriptions to service_role;
+grant select on table public.conversations, public.students to service_role;
+
 insert into public.alias_pool(name) values
   ('Kucing Misterius'), ('Panda Rahasia'), ('Rubah Senyap'),
   ('Kodok Penyamar'), ('Burung Hantu'), ('Unicorn Gaib'),
