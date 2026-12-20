@@ -531,15 +531,12 @@ export function openShareSheet(inp: ShareInput): void {
   let seq = 0;
   let hide = false;
   let hideClass = false;
-  let nameVal = inp.title;
-  let clsVal = inp.className;
-  let timer: number | undefined;
   const look = (): Look => ({
     theme,
     hide,
     hideClass,
-    name: nameVal.trim() || inp.title,
-    cls: clsVal.trim() || inp.className,
+    name: inp.title,
+    cls: inp.className,
     kind: inp.kind,
   });
   let f = fit(inp.messages, look());
@@ -567,28 +564,12 @@ export function openShareSheet(inp: ShareInput): void {
     );
     return chip;
   };
-  const later = (): void => {
-    window.clearTimeout(timer);
-    timer = window.setTimeout(() => void paint(), 250);
-  };
-  const makeField = (label: string, value: string, max: number, onInput: (v: string) => void): { el: HTMLElement; input: HTMLInputElement } => {
-    const input = h("input", { class: "input share-input", type: "text", maxlength: String(max), value, autocomplete: "off", "aria-label": label });
-    input.addEventListener("input", () => {
-      onInput(input.value);
-      later();
-    });
-    return { el: h("label", { class: "share-field" }, h("span", null, label), input), input };
-  };
-  const nameField = makeField("Nama di gambar", nameVal, 24, (v) => (nameVal = v));
-  const clsField = makeField("Nama kelas", clsVal, 20, (v) => (clsVal = v));
   const toggle = makeChip("Tanpa nama", "Sembunyikan nama", (on) => {
     hide = on;
-    nameField.input.disabled = on;
     void paint();
   });
   const toggleClass = makeChip("Tanpa kelas", "Sembunyikan nama kelas", (on) => {
     hideClass = on;
-    clsField.input.disabled = on;
     void paint();
   });
   const themeEls = new Map<ShareTheme, HTMLButtonElement>();
@@ -626,7 +607,6 @@ export function openShareSheet(inp: ShareInput): void {
   };
   const close = (): void => {
     seq++;
-    window.clearTimeout(timer);
     window.removeEventListener("keydown", onKey, true);
     urls.forEach((u) => URL.revokeObjectURL(u));
     urls = [];
@@ -732,7 +712,6 @@ export function openShareSheet(inp: ShareInput): void {
       h("div", { class: "share-head" }, h("div", { class: "share-head-t" }, h("h3", null, "Bagikan ke story"), leadEl), closeBtn),
       preview,
       h("div", { class: "share-toggles share-themes", role: "group", "aria-label": "Gaya gambar" }, ...themeEls.values()),
-      h("div", { class: "share-fields" }, nameField.el, clsField.el),
       h("div", { class: "share-toggles", role: "group", "aria-label": "Opsi tampilan gambar" }, toggle, toggleClass),
       actions,
     ),

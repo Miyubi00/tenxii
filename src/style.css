@@ -325,11 +325,6 @@ h1,h2,h3{font-weight:800;line-height:1.15}
 .share-toggles .share-chip:not(.on):hover{background:#f4efe2}
 .share-toggles .share-chip.on,.share-toggles .share-chip.on:hover{background:var(--ink);color:#fff}
 .share-themes{margin:2px 0 8px}
-.share-fields{display:flex;gap:10px;margin:8px 0 6px}
-.share-field{flex:1;min-width:0}
-.share-field>span{display:block;font-weight:700;font-size:.78rem;margin-bottom:4px}
-.share-input{padding:9px 12px;font-size:.95rem;width:100%}
-.share-input:disabled{opacity:.5}
 .share-actions{margin-top:12px;align-items:stretch}
 .share-save-ic{width:52px;padding:0;flex:none;border-width:3px;border-color:var(--ink);border-radius:14px;box-shadow:var(--shadow)}
 .share-save-ic:hover{transform:translate(-1px,-1px);box-shadow:4px 4px 0 var(--ink);background:#fffdf5}
