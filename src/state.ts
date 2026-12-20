@@ -6,8 +6,10 @@ export const state = {
   token: null as string | null,
   me: null as Me | null,
   tab: "inbox" as "inbox" | "new",
-  inboxFilter: "all" as "all" | ConvKind,
+  inboxFilter: "all" as "all" | ConvKind | "fav",
   inboxQuery: "",
+  pickFilter: "all" as "all" | "chat",
+  pickQuery: "",
   view: "login" as View,
   convId: null as string | null,
 };

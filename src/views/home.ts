@@ -1,6 +1,7 @@
 import { call, errMsg } from "../api";
 import { avatar, btn, emptyState, h, loader, mount, poll, setChildren, stopPoll, timeAgo, toast, type Poller } from "../dom";
 import { icon } from "../icons";
+import { setRealtimeHandler } from "../realtime";
 import { state, views } from "../state";
 import { TOUR_KEYS, tourOnce, type TourStep } from "../tour";
 import type { InboxItem, Student } from "../types";
@@ -43,13 +44,20 @@ export function viewHome(): void {
   tourOnce(TOUR_KEYS.home, HOME_TOUR);
 
   type KindFilter = typeof state.inboxFilter;
-  const savedFilter: KindFilter = state.inboxFilter === "in" || state.inboxFilter === "out" ? state.inboxFilter : "all";
+  const savedFilter: KindFilter = state.inboxFilter;
   const FILTERS: [KindFilter, string, string][] = [
     ["all", "Semua", "Semua percakapan"],
     ["in", "Anonim", "Pesan anonim masuk"],
     ["out", "Kamu anonim", "Pesan anonim dari kamu"],
+    ["fav", "Favorit", "Percakapan favorit"],
   ];
   const chipBtns: [KindFilter, HTMLButtonElement][] = [];
+  const counts: Record<KindFilter, HTMLElement> = {
+    all: h("span", { class: "n" }, "0"),
+    in: h("span", { class: "n" }, "0"),
+    out: h("span", { class: "n" }, "0"),
+    fav: h("span", { class: "n" }, "0"),
+  };
   const search = h("input", {
     class: "input search", type: "search", placeholder: "Cari nama atau pesan…", "aria-label": "Cari percakapan",
     value: state.inboxQuery ?? "",
@@ -69,18 +77,18 @@ export function viewHome(): void {
         title: desc,
         onclick: () => selectFilter(key),
       },
-      key === "out"
-        ? [h("span", { class: "only-wide" }, label), h("span", { class: "only-narrow" }, "Kamu")]
-        : label,
+      label,
+      counts[key],
     );
     chipBtns.push([key, b]);
     return b;
   });
+  const filterBar = h("div", { class: "filters home-filters", role: "group", "aria-label": "Saring percakapan" }, ...chips);
   const tools = h(
     "div",
     { class: "tools", "data-tour": "home-tools" },
     search,
-    h("div", { class: "filterbar" }, h("div", { class: "filters", role: "group", "aria-label": "Saring percakapan" }, ...chips)),
+    h("div", { class: "filterbar" }, filterBar),
   );
 
   let inbox: InboxItem[] | null = null;
@@ -96,12 +104,24 @@ export function viewHome(): void {
     document.title = unread > 0 ? `(${unread}) AnonTalk` : "AnonTalk";
   }
 
+  function revealChip(k: KindFilter): void {
+    const el = chipBtns.find(([key]) => key === k)?.[1];
+    if (!el) return;
+    const br = filterBar.getBoundingClientRect();
+    const er = el.getBoundingClientRect();
+    if (!br.width) return;
+    const inset = 6;
+    if (er.left < br.left + inset) filterBar.scrollLeft += er.left - br.left - inset;
+    else if (er.right > br.right - inset) filterBar.scrollLeft += er.right - br.right + inset;
+  }
+
   function selectFilter(k: KindFilter): void {
     state.inboxFilter = k;
     for (const [key, el] of chipBtns) {
       el.classList.toggle("on", key === k);
       el.setAttribute("aria-pressed", String(key === k));
     }
+    revealChip(k);
     paintList();
   }
 
@@ -119,30 +139,55 @@ export function viewHome(): void {
       h(
         "div",
         { class: "meta" },
-        h("div", { class: "t" }, h("span", { class: "tt" }, c.title)),
+        h(
+          "div",
+          { class: "t" },
+          c.favorite ? h("span", { class: "favstar", role: "img", "aria-label": "Favorit", title: "Favorit" }, icon("star")) : null,
+          h("span", { class: "tt" }, c.title),
+        ),
         h("div", { class: "p" }, (c.last_mine ? "Kamu: " : "") + (c.preview ?? "")),
       ),
       h("div", { class: "side" }, timeAgo(c.last_message_at), c.unread > 0 ? h("span", { class: "unread" }, c.unread) : null),
     );
   }
 
+  function paintCounts(): void {
+    const list = inbox ?? [];
+    const n: Record<KindFilter, number> = {
+      all: list.length,
+      in: list.filter((c) => c.kind === "in").length,
+      out: list.filter((c) => c.kind === "out").length,
+      fav: list.filter((c) => c.favorite).length,
+    };
+    for (const k of Object.keys(n) as KindFilter[]) {
+      counts[k].textContent = String(n[k]);
+      counts[k].classList.toggle("zero", n[k] === 0);
+    }
+  }
+
   function paintList(): void {
     if (!inbox) return;
+    paintCounts();
     const q = (state.inboxQuery ?? "").trim().toLowerCase();
-    const kind = state.inboxFilter === "in" || state.inboxFilter === "out" ? state.inboxFilter : "all";
+    const kind = state.inboxFilter;
     const items = inbox.filter((c) => {
-      if (kind !== "all" && c.kind !== kind) return false;
+      if (kind === "fav") {
+        if (!c.favorite) return false;
+      } else if (kind !== "all" && c.kind !== kind) {
+        return false;
+      }
       if (!q) return true;
-      const hay = (c.title + " " + (c.preview ?? "") + " " + (c.kind === "in" ? "anonim" : "kamu anonim")).toLowerCase();
+      const hay = (c.title + " " + (c.preview ?? "") + " " + (c.kind === "in" ? "anonim" : "kamu anonim") + (c.favorite ? " favorit" : "")).toLowerCase();
       return hay.includes(q);
     });
     if (!items.length) {
+      const msg = kind === "fav" && !q ? "Belum ada percakapan favorit." : "Belum ada yang cocok.";
       setChildren(
         listBox,
         h(
           "div",
           { class: "empty" },
-          h("p", { class: "muted" }, "Belum ada yang cocok."),
+          h("p", { class: "muted" }, msg),
           btn("Reset", { cls: "ghost small", icon: "refresh", onclick: resetFilters }),
         ),
       );
@@ -170,6 +215,7 @@ export function viewHome(): void {
     if (!toolsMounted) {
       setChildren(body, tools, listBox);
       toolsMounted = true;
+      revealChip(state.inboxFilter);
     }
     paintList();
   }
@@ -185,6 +231,16 @@ export function viewHome(): void {
     return true;
   }
 
+  let inboxTimer: number | undefined;
+  function scheduleInbox(): void {
+    window.clearTimeout(inboxTimer);
+    inboxTimer = window.setTimeout(() => {
+      inboxTimer = undefined;
+      if (state.view !== "home") return;
+      void loadInbox().catch(() => undefined);
+    }, 60);
+  }
+
   function setTab(t: "inbox" | "new"): void {
     state.tab = t;
     const hash = t === "new" ? "#/baru" : "#/pesan";
@@ -194,12 +250,23 @@ export function viewHome(): void {
     if (t === "new") toolsMounted = false;
     paintInbox();
     if (t === "new") void viewPick(body);
-    else poller?.kick();
+    else void loadInbox().catch(() => undefined);
   }
+
+  setRealtimeHandler((e) => {
+    if (e.type === "status") {
+      if (e.connected) scheduleInbox();
+      else poller?.kick();
+      return;
+    }
+    if (e.type === "message" || e.type === "resume") scheduleInbox();
+  });
 
   paintInbox();
   if (state.tab === "new") void viewPick(body);
   loadInbox().catch((e) => toast(errMsg(e), "bad"));
+  // Jaring pengaman: saat Realtime aktif, poller melambat sendiri sampai jeda
+  // maksimum; saat koneksi putus, status handler meng-kick-nya kembali cepat.
   poller = poll(loadInbox, { base: 8000, max: 30000 });
 }
 
@@ -214,31 +281,91 @@ async function viewPick(body: HTMLElement): Promise<void> {
   }
   if (state.tab !== "new") return;
 
+  type PickKind = "all" | "chat";
+  const total = list.length;
+  const chatted = list.filter((s) => s.conv_id).length;
+  let kind: PickKind = state.pickFilter === "chat" ? "chat" : "all";
+  let query = state.pickQuery ?? "";
   const grid = h("div", { class: "pick" });
-  const draw = (q: string): void => {
-    const f = list.filter((s) => s.name.toLowerCase().includes(q.toLowerCase()));
+
+  const countEl = (n: number): HTMLElement => h("span", { class: "n" + (n === 0 ? " zero" : "") }, String(n));
+  const chip = (k: PickKind, label: string, n: number, desc: string): HTMLButtonElement =>
+    h(
+      "button",
+      {
+        class: "filter" + (kind === k ? " on" : ""),
+        type: "button",
+        "aria-pressed": String(kind === k),
+        "aria-label": desc,
+        title: desc,
+        onclick: () => pick(k),
+      },
+      label,
+      countEl(n),
+    );
+  const tabAll = chip("all", "Semua", total, "Semua teman");
+  const tabChat = chip("chat", "Pernah chat", chatted, "Pernah chat dengan kamu");
+  const filters = h("div", { class: "filters", role: "group", "aria-label": "Saring penerima" }, tabAll, tabChat);
+
+  const pick = (k: PickKind): void => {
+    kind = k;
+    state.pickFilter = k;
+    tabAll.classList.toggle("on", k === "all");
+    tabAll.setAttribute("aria-pressed", String(k === "all"));
+    tabChat.classList.toggle("on", k === "chat");
+    tabChat.setAttribute("aria-pressed", String(k === "chat"));
+    draw();
+  };
+
+  const reset = (): void => {
+    query = "";
+    state.pickQuery = "";
+    search.value = "";
+    pick("all");
+  };
+
+  const draw = (): void => {
+    const term = query.trim().toLowerCase();
+    const f = list.filter((s) => {
+      if (kind === "chat" && !s.conv_id) return false;
+      return !term || s.name.toLowerCase().includes(term);
+    });
+    if (!f.length) {
+      const active = kind === "chat" || term.length > 0;
+      const msg = term ? "Tidak ketemu." : kind === "chat" ? "Belum ada teman yang pernah chat." : "Belum ada teman.";
+      setChildren(grid, h("div", { class: "empty" }, h("p", { class: "muted" }, msg), active ? btn("Reset", { cls: "ghost small", icon: "refresh", onclick: reset }) : null));
+      return;
+    }
     setChildren(
       grid,
-      f.length
-        ? f.map((s) =>
-            h(
-              "button",
-              { class: "row", type: "button", onclick: () => (s.conv_id ? views.chat(s.conv_id) : openCompose(s)) },
-              avatar(s.name),
-              h("div", { class: "t" }, s.name),
-              s.conv_id ? h("span", { class: "badge out" }, "pernah chat") : null,
-            ),
-          )
-        : h("p", { class: "muted" }, "Tidak ketemu."),
+      f.map((s) =>
+        h(
+          "button",
+          { class: "row", type: "button", onclick: () => (s.conv_id ? views.chat(s.conv_id) : openCompose(s)) },
+          avatar(s.name),
+          h("div", { class: "t" }, s.name),
+          s.conv_id ? h("span", { class: "badge out" }, "pernah chat") : null,
+        ),
+      ),
     );
   };
 
   const search = h("input", {
     class: "input search", type: "search", placeholder: "Cari nama teman", "aria-label": "Cari nama teman",
-    oninput: (e: Event) => draw((e.target as HTMLInputElement).value),
+    value: query,
+    oninput: (e: Event) => {
+      query = (e.target as HTMLInputElement).value;
+      state.pickQuery = query;
+      draw();
+    },
   });
-  setChildren(body, h("p", { class: "muted lead" }, "Pilih penerima. Identitasmu rahasia."), search, grid);
-  draw("");
+  setChildren(
+    body,
+    h("p", { class: "muted lead" }, "Pilih penerima. Identitasmu rahasia."),
+    h("div", { class: "tools" }, search, h("div", { class: "filterbar" }, filters)),
+    grid,
+  );
+  draw();
 }
 
 function openCompose(s: Student): void {

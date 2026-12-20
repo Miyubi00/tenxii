@@ -1,6 +1,7 @@
 import "./style.css";
-import { call, hooks, isConfigured } from "./api";
-import { h, mount } from "./dom";
+import { ApiError, call, errMsg, hooks, isConfigured } from "./api";
+import { btn, h, mount } from "./dom";
+import { connectRealtime, disconnectRealtime, setRealtimeHandler } from "./realtime";
 import { LS_TOKEN, state, store, views } from "./state";
 import type { Me } from "./types";
 import { viewAdmin } from "./views/admin";
@@ -42,11 +43,17 @@ async function route(): Promise<void> {
   const seq = ++routeSeq;
   const hash = location.hash;
   lastRenderedHash = hash;
+  setRealtimeHandler(null);
 
   const reset = RESET_HASH.exec(hash);
-  if (reset?.[1]) return void viewReset(reset[1]);
+  if (reset?.[1]) {
+    disconnectRealtime();
+    return void viewReset(reset[1]);
+  }
 
-  if (!state.token) {
+  const token = state.token;
+  if (!token) {
+    disconnectRealtime();
     if (hash === LOGIN_HASH) {
       const note = loginNote;
       loginNote = undefined;
@@ -56,6 +63,7 @@ async function route(): Promise<void> {
     }
     return;
   }
+  connectRealtime(token);
 
   let me = state.me;
   if (!me) {
@@ -63,12 +71,33 @@ async function route(): Promise<void> {
       me = await call<Me>("app_me");
       if (seq !== routeSeq) return;
       state.me = me;
-    } catch {
+    } catch (e) {
       if (seq !== routeSeq) return;
-      state.token = null;
-      state.me = null;
-      store.del(LS_TOKEN);
-      replaceRoute(LOGIN_HASH);
+      // Hanya sesi yang benar-benar habis yang boleh mengeluarkan pengguna.
+      // Gangguan jaringan/server sesaat tidak boleh menghapus token, karena sesi di server
+      // masih aktif dan justru akan memblokir login berikutnya.
+      if (e instanceof ApiError && e.code === "SESI_HABIS") {
+        state.token = null;
+        state.me = null;
+        store.del(LS_TOKEN);
+        loginNote = "Sesi habis, silakan login lagi.";
+        replaceRoute(LOGIN_HASH);
+        return;
+      }
+      mount(
+        h(
+          "div",
+          { class: "center" },
+          h(
+            "div",
+            { class: "card" },
+            h("h2", null, "Tidak bisa memuat"),
+            h("p", { class: "lead" }, errMsg(e)),
+            btn("Coba lagi", { cls: "pink block", icon: "refresh", onclick: () => void route() }),
+            h("p", { class: "muted fine" }, "Kamu tetap login. Tidak perlu masuk ulang."),
+          ),
+        ),
+      );
       return;
     }
   }
@@ -98,6 +127,8 @@ async function route(): Promise<void> {
 }
 
 views.login = (msg?: string): void => {
+  disconnectRealtime();
+  setRealtimeHandler(null);
   state.token = null;
   state.me = null;
   store.del(LS_TOKEN);

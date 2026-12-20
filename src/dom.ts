@@ -61,15 +61,38 @@ export function emptyState(ic: IconName, title: string, text: string, action?: H
   return h("div", { class: "card empty" }, h("div", { class: "ei" }, icon(ic)), h("h3", null, title), h("p", { class: "muted" }, text), action);
 }
 
-const PALETTE = ["#ffd23f", "#ff8fb3", "#7db7ff", "#5fe0b7", "#b9a2ff", "#ffa66b"];
+// Sengaja tanpa #ffd23f (kuning header) dan tanpa kuning muda di sekitarnya,
+// supaya avatar tidak pernah menyatu dengan header.
+const PALETTE = [
+  "#ff8f8f", "#ffa66b", "#7fdb8a", "#5fe0b7", "#5bd6e6",
+  "#7db7ff", "#98a7ff", "#b9a2ff", "#e39bff", "#ff8fb3",
+];
+
+function nameHash(name: string): number {
+  // FNV-1a + finalizer Murmur supaya nama yang mirip tidak menumpuk di warna yang sama.
+  let h = 2166136261;
+  for (const ch of name) {
+    h ^= ch.codePointAt(0)!;
+    h = Math.imul(h, 16777619);
+  }
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x7feb352d);
+  h ^= h >>> 15;
+  h = Math.imul(h, 0x846ca68b);
+  h ^= h >>> 16;
+  return h >>> 0;
+}
 
 /** Avatar inisial berwarna. Warna konsisten untuk nama yang sama. */
-export function avatar(name: string, small = false): HTMLElement {
-  let hash = 0;
-  for (const ch of name) hash = (hash * 31 + ch.codePointAt(0)!) >>> 0;
+export function avatarInfo(name: string): { color: string; initials: string } {
   const words = name.trim().split(/\s+/).filter(Boolean);
   const initials = ((words[0]?.[0] ?? "?") + (words.length > 1 ? (words[words.length - 1]?.[0] ?? "") : "")).toUpperCase();
-  return h("div", { class: "avatar" + (small ? " sm" : ""), style: `background:${PALETTE[hash % PALETTE.length]}`, "aria-hidden": "true" }, initials);
+  return { color: PALETTE[nameHash(name) % PALETTE.length]!, initials };
+}
+
+export function avatar(name: string, small = false): HTMLElement {
+  const { color, initials } = avatarInfo(name);
+  return h("div", { class: "avatar" + (small ? " sm" : ""), style: `background:${color}`, "aria-hidden": "true" }, initials);
 }
 
 let toastTimer: number | undefined;

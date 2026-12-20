@@ -22,8 +22,8 @@ const ADMIN_TOUR: TourStep[] = [
   {
     target: '[data-tour="admin-search"]',
     icon: "search",
-    title: "Cari, reset, atau hapus",
-    body: "Cari siswa di daftar. Tombol Reset membuat QR untuk memutus sesi lama saat siswa minta reset password.",
+    title: "Cari, saring, reset, hapus",
+    body: "Cari siswa, atau saring yang Aktif dan Belum aktif. Tombol Reset membuat QR untuk memutus sesi lama saat siswa minta reset password.",
   },
 ];
 
@@ -87,8 +87,8 @@ function showCreds(rows: Cred[]): void {
     h(
       "div",
       { class: "actions wrap" },
-      btn("Salin semua", { cls: "blue small grow", icon: "copy", onclick: () => copy(`AnonTalk: ${url}\n\n${text}`) }),
-      btn("Unduh CSV", { cls: "mint small grow", icon: "download", onclick: () => downloadCsv(rows) }),
+      btn("Salin semua", { cls: "pink small grow", icon: "copy", onclick: () => copy(`AnonTalk: ${url}\n\n${text}`) }),
+      btn("Unduh CSV", { cls: "ghost small grow", icon: "download", onclick: () => downloadCsv(rows) }),
       btn("Tutup", { cls: "ghost small grow", icon: "x", onclick: () => m.close() }),
     ),
   );
@@ -97,7 +97,11 @@ function showCreds(rows: Cred[]): void {
 /** Jendela QR reset: berlaku 3 menit untuk di-scan, status dipantau otomatis. */
 async function openResetQr(s: AdminStudent): Promise<void> {
   const qrBox = h("div", { class: "qr" }, loader());
-  const note = h("p", { class: "muted center-text" }, "");
+  const note = h("p", { class: "qr-note" }, "");
+  const say = (text: string, tone: "" | "info" | "ok" | "bad" = ""): void => {
+    note.textContent = text;
+    note.className = "qr-note " + tone;
+  };
   const bar = h("div", { class: "bar" }, h("i"));
   const barFill = bar.firstElementChild as HTMLElement;
   const again = btn("Buat QR baru", { cls: "blue small hidden grow", icon: "refresh" });
@@ -129,13 +133,13 @@ async function openResetQr(s: AdminStudent): Promise<void> {
     qrBox.classList.remove("dim");
     barFill.style.width = "100%";
     setChildren(qrBox, loader());
-    note.textContent = "";
+    say("");
     let r: ResetStart;
     try {
       r = await call<ResetStart>("admin_start_reset", { p_student: s.id });
     } catch (e) {
       setChildren(qrBox);
-      note.textContent = errMsg(e);
+      say(errMsg(e), "bad");
       again.classList.remove("hidden");
       return;
     }
@@ -149,7 +153,7 @@ async function openResetQr(s: AdminStudent): Promise<void> {
       finished = true;
       clearTimers();
       barFill.style.width = ok ? "100%" : "0%";
-      note.textContent = text;
+      say(text, ok ? "ok" : "bad");
       if (!ok) { qrBox.classList.add("dim"); again.classList.remove("hidden"); }
       else setChildren(qrBox, h("div", { class: "done" }, icon("check")));
     };
@@ -161,9 +165,9 @@ async function openResetQr(s: AdminStudent): Promise<void> {
       const secs = Math.ceil(left / 1000);
       const mins = Math.floor(secs / 60);
       const rest = secs % 60;
-      note.textContent = mins > 0
+      say(mins > 0
         ? `Berlaku ${mins} menit${rest ? ` ${rest} detik` : ""} lagi`
-        : `Berlaku ${rest} detik lagi`;
+        : `Berlaku ${rest} detik lagi`);
     }, 250);
 
     const status = window.setInterval(async () => {
@@ -177,7 +181,7 @@ async function openResetQr(s: AdminStudent): Promise<void> {
           window.clearInterval(countdown);
           barFill.style.width = "100%";
           qrBox.classList.add("dim");
-          note.textContent = `Sudah di-scan. Menunggu ${s.name}…`;
+          say(`Sudah di-scan. Menunggu ${s.name}…`, "info");
         } else if (st.state === "expired") end("QR kedaluwarsa.", false);
       } catch { /* abaikan, coba lagi */ }
     }, 2500);
@@ -200,6 +204,8 @@ export async function viewAdmin(): Promise<void> {
 
   let students: AdminStudent[] = [];
   let query = "";
+  type Filter = "all" | "active" | "pending";
+  let filter: Filter = "all";
 
   const act = async (fn: () => Promise<unknown>, okMsg?: string): Promise<void> => {
     try {
@@ -217,7 +223,11 @@ export async function viewAdmin(): Promise<void> {
 
   const list = h("div");
   function drawStudents(): void {
-    const f = students.filter((s) => (s.name + " " + s.username).toLowerCase().includes(query.toLowerCase()));
+    const f = students.filter(
+      (s) =>
+        (filter === "all" || (filter === "pending") === s.pending) &&
+        (s.name + " " + s.username).toLowerCase().includes(query.toLowerCase()),
+    );
     setChildren(
       list,
       f.length
@@ -225,13 +235,18 @@ export async function viewAdmin(): Promise<void> {
             h(
               "div",
               { class: "srow" },
-              avatar(s.name, true),
               h(
                 "div",
-                { class: "meta" },
-                h("b", null, s.name),
-                h("small", null, "@" + s.username, " ", h("span", { class: "chip " + (s.pending ? "wait" : "ok") }, s.pending ? "belum ganti" : "aktif")),
+                { class: "av-wrap" },
+                avatar(s.name, true),
+                h("span", {
+                  class: "state " + (s.pending ? "wait" : "ok"),
+                  role: "img",
+                  "aria-label": s.pending ? "Belum aktif" : "Aktif",
+                  title: s.pending ? "Belum aktif" : "Aktif",
+                }),
               ),
+              h("div", { class: "meta" }, h("b", null, s.name), h("small", null, "@" + s.username)),
               h(
                 "div",
                 { class: "acts" },
@@ -250,7 +265,7 @@ export async function viewAdmin(): Promise<void> {
               ),
             ),
           )
-        : emptyState("users", students.length ? "Tidak ketemu" : "Belum ada siswa", students.length ? "Coba kata kunci lain." : "Tambahkan siswa di atas."),
+        : emptyState("users", students.length ? "Tidak ketemu" : "Belum ada siswa", students.length ? "Coba kata kunci atau filter lain." : "Tambahkan siswa di atas."),
     );
   }
 
@@ -277,9 +292,39 @@ export async function viewAdmin(): Promise<void> {
 
     const search = h("input", {
       class: "input", type: "search", placeholder: "Cari siswa", "aria-label": "Cari siswa",
-      "data-tour": "admin-search",
       value: query, oninput: (e: Event) => { query = (e.target as HTMLInputElement).value; drawStudents(); },
     });
+
+    const FILTERS: [Filter, string][] = [["all", "Semua"], ["active", "Aktif"], ["pending", "Belum aktif"]];
+    const total = (k: Filter): number => students.filter((s) => k === "all" || (k === "pending") === s.pending).length;
+    const chips: [Filter, HTMLButtonElement][] = [];
+    for (const [key, label] of FILTERS) {
+      const n = total(key);
+      const b = h(
+        "button",
+        {
+          class: "filter" + (filter === key ? " on" : ""), type: "button", "aria-pressed": String(filter === key),
+          onclick: () => {
+            filter = key;
+            for (const [k, el] of chips) {
+              el.classList.toggle("on", k === key);
+              el.setAttribute("aria-pressed", String(k === key));
+            }
+            drawStudents();
+          },
+        },
+        key === "all" ? null : h("span", { class: "sd " + (key === "active" ? "ok" : "wait"), "aria-hidden": "true" }),
+        label,
+        h("span", { class: "n" + (n === 0 ? " zero" : "") }, n),
+      );
+      chips.push([key, b]);
+    }
+    const tools = h(
+      "div",
+      { class: "tools", "data-tour": "admin-search" },
+      search,
+      h("div", { class: "filterbar" }, h("div", { class: "filters", role: "group", "aria-label": "Saring siswa" }, ...chips.map(([, el]) => el))),
+    );
 
     setChildren(
       body,
@@ -293,7 +338,7 @@ export async function viewAdmin(): Promise<void> {
         h("div", { class: "gap" }),
         add,
       ),
-      h("div", { class: "section" }, h("h3", null, `Daftar siswa (${students.length})`), search, h("div", { class: "gap" }), list),
+      h("div", { class: "section" }, h("h3", null, "Daftar siswa"), tools, list),
       h("div", { class: "gap-lg" }),
     );
     drawStudents();

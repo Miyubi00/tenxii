@@ -17,6 +17,8 @@
 --   * Satu akun hanya punya satu sesi aktif. Kalau sesi masih aktif,
 --     login dari perangkat lain ditolak dan diarahkan minta admin
 --     reset password (QR) untuk memutus sesi lama.
+--   * Supabase Realtime hanya mengirim sinyal ke channel privat milik sesi
+--     sendiri (session:<token>); isi pesan tetap diambil lewat RPC.
 --   * Reset password: admin membuat token acak sekali pakai (berlaku 3
 --     menit untuk di-scan). Yang disimpan di database hanya hash-nya.
 -- =====================================================================
@@ -95,12 +97,17 @@ create table if not exists public.conversations (
   alias           text not null,
   created_at      timestamptz not null default now(),
   last_message_at timestamptz not null default now(),
+  sender_fav      boolean not null default false,
+  recipient_fav   boolean not null default false,
   unique (sender_id, recipient_id),
   check (sender_id <> recipient_id)
 );
 create index if not exists conversations_recipient_idx on public.conversations(recipient_id);
 create index if not exists conversations_sender_idx on public.conversations(sender_id);
 alter table public.conversations drop column if exists emoji;
+-- Favorit disimpan per peserta percakapan (pengirim & penerima punya status sendiri).
+alter table public.conversations add column if not exists sender_fav boolean not null default false;
+alter table public.conversations add column if not exists recipient_fav boolean not null default false;
 
 create table if not exists public.messages (
   id              bigint generated always as identity primary key,
@@ -176,6 +183,7 @@ drop function if exists public.app_login(text, text);      -- parameter p_pin ->
 drop function if exists public.bootstrap_admin(text);      -- parameter p_pin -> p_password
 drop function if exists public.app_report(uuid, bigint, text);
 drop function if exists public.admin_dismiss_report(uuid, bigint);
+drop function if exists public.admin_delete_message(uuid, bigint);  -- dihapus: admin tidak boleh menghapus pesan
 
 -- ---------------------------------------------------------------------
 --  FUNGSI INTERNAL (tidak bisa dipanggil dari browser)
@@ -247,7 +255,7 @@ returns void language plpgsql security definer
 set search_path = public, extensions as $$
 begin
   if (select count(*) from messages
-       where author_id = p_student and created_at > now() - interval '1 minute') >= 15 then
+       where author_id = p_student and created_at > now() - interval '1 minute') >= 30 then
     raise exception 'TERLALU_CEPAT';
   end if;
 end $$;
@@ -381,6 +389,131 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------
+--  REALTIME (Supabase Realtime Broadcast dari database)
+-- ---------------------------------------------------------------------
+-- Browser tetap tidak bisa membaca tabel. Perubahan dikirim sebagai sinyal
+-- kecil ke channel privat "session:<token>" milik tiap sesi, lalu klien
+-- mengambil data terbaru lewat RPC yang sudah menyaring identitas pengirim.
+create or replace function public._realtime_session_ok()
+returns boolean language plpgsql stable security definer
+set search_path = public, extensions, realtime as $$
+declare
+  v_topic text := realtime.topic();
+  v_token uuid;
+begin
+  if v_topic is null or left(v_topic, 8) <> 'session:' then return false; end if;
+  begin
+    v_token := substring(v_topic from 9)::uuid;
+  exception when others then
+    return false;
+  end;
+  return exists (
+    select 1 from public.sessions s
+     where s.token = v_token and s.expires_at > now()
+  );
+end $$;
+
+create or replace function public._realtime_notify(p_student uuid, p_event text, p_payload jsonb)
+returns void language plpgsql security definer
+set search_path = public, extensions, realtime as $$
+declare t uuid;
+begin
+  if to_regclass('realtime.messages') is null then return; end if;
+  for t in select x.token from public.sessions x where x.student_id = p_student and x.expires_at > now() loop
+    perform realtime.send(p_payload, p_event, 'session:' || t::text, true);
+  end loop;
+exception when others then
+  -- Realtime bermasalah tidak boleh menggagalkan kirim/ubah pesan.
+  null;
+end $$;
+
+create or replace function public._notify_message_insert()
+returns trigger language plpgsql security definer
+set search_path = public, extensions as $$
+declare c conversations%rowtype;
+begin
+  select * into c from conversations where id = NEW.conversation_id;
+  if found then
+    perform _realtime_notify(c.sender_id, 'message', jsonb_build_object('conv', NEW.conversation_id));
+    perform _realtime_notify(c.recipient_id, 'message', jsonb_build_object('conv', NEW.conversation_id));
+  end if;
+  return NEW;
+end $$;
+
+create or replace function public._notify_message_read()
+returns trigger language plpgsql security definer
+set search_path = public, extensions as $$
+declare c conversations%rowtype;
+begin
+  if OLD.read_at is null and NEW.read_at is not null then
+    select * into c from conversations where id = NEW.conversation_id;
+    if found then
+      perform _realtime_notify(c.sender_id, 'read', jsonb_build_object('conv', NEW.conversation_id));
+      perform _realtime_notify(c.recipient_id, 'read', jsonb_build_object('conv', NEW.conversation_id));
+    end if;
+  end if;
+  return NEW;
+end $$;
+
+create or replace function public._notify_session_end()
+returns trigger language plpgsql security definer
+set search_path = public, extensions, realtime as $$
+begin
+  if to_regclass('realtime.messages') is not null then
+    perform realtime.send(jsonb_build_object('reason', 'session_end'), 'session', 'session:' || OLD.token::text, true);
+  end if;
+  return OLD;
+exception when others then
+  return OLD;
+end $$;
+
+do $$
+begin
+  if to_regclass('realtime.messages') is not null then
+    -- RLS di realtime.messages sudah aktif bawaan Supabase; alter table justru
+    -- bisa gagal karena tabel itu milik role internal. Cukup pasang policy-nya.
+    execute 'drop policy if exists "anontalk sesi sendiri" on realtime.messages';
+    execute 'create policy "anontalk sesi sendiri" on realtime.messages for select to anon, authenticated using (public._realtime_session_ok())';
+  end if;
+end $$;
+
+drop trigger if exists messages_notify_ins on public.messages;
+create trigger messages_notify_ins
+  after insert on public.messages
+  for each row execute function public._notify_message_insert();
+
+drop trigger if exists messages_notify_read on public.messages;
+create trigger messages_notify_read
+  after update of read_at on public.messages
+  for each row execute function public._notify_message_read();
+
+drop trigger if exists sessions_notify_end on public.sessions;
+create trigger sessions_notify_end
+  after delete on public.sessions
+  for each row execute function public._notify_session_end();
+
+-- Tandai / lepas favorit untuk percakapan milik sendiri.
+create or replace function public.app_favorite(p_token uuid, p_conv uuid, p_on boolean)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  me uuid := _me(p_token);
+  c conversations%rowtype;
+  v_fav boolean := coalesce(p_on, false);
+begin
+  select * into c from conversations
+   where id = p_conv and (sender_id = me or recipient_id = me);
+  if not found then raise exception 'PERCAKAPAN_TIDAK_ADA'; end if;
+
+  if c.sender_id = me then
+    update conversations set sender_fav = v_fav where id = c.id;
+  else
+    update conversations set recipient_fav = v_fav where id = c.id;
+  end if;
+  return json_build_object('ok', true, 'favorite', v_fav);
+end $$;
+
+-- ---------------------------------------------------------------------
 --  FUNGSI UNTUK SISWA
 -- ---------------------------------------------------------------------
 create or replace function public.app_students(p_token uuid)
@@ -492,6 +625,7 @@ begin
                c.last_message_at,
                left(lm.body, 80) as preview,
                (lm.author_id = me) as last_mine,
+               (case when c.recipient_id = me then c.recipient_fav else c.sender_fav end) as favorite,
                (select count(*) from messages m
                  where m.conversation_id = c.id and m.author_id <> me and m.read_at is null) as unread
           from conversations c
@@ -530,7 +664,8 @@ begin
     'conv', json_build_object(
       'id', c.id,
       'kind', case when c.recipient_id = me then 'in' else 'out' end,
-      'title', v_title
+      'title', v_title,
+      'favorite', (case when c.recipient_id = me then c.recipient_fav else c.sender_fav end)
     ),
     'peer_read', coalesce((select max(m.id) from messages m
                             where m.conversation_id = c.id and m.author_id = me
@@ -657,15 +792,6 @@ begin
   return json_build_object('ok', true);
 end $$;
 
-create or replace function public.admin_delete_message(p_token uuid, p_message bigint)
-returns json language plpgsql security definer
-set search_path = public, extensions as $$
-begin
-  perform _admin(p_token);
-  delete from messages where id = p_message;
-  return json_build_object('ok', true);
-end $$;
-
 -- Membuat akun admin pertama. HANYA dari SQL Editor.
 -- Pemakaian:  select public.bootstrap_admin('PASSWORD-ADMIN-KAMU');
 create or replace function public.bootstrap_admin(p_password text)
@@ -693,6 +819,12 @@ revoke execute on function public._gen_pass()                        from public
 revoke execute on function public._validate_pass(text, text)         from public, anon, authenticated;
 revoke execute on function public._check_rate(uuid)                  from public, anon, authenticated;
 revoke execute on function public.bootstrap_admin(text)              from public, anon, authenticated;
+revoke execute on function public._realtime_notify(uuid, text, jsonb) from public, anon, authenticated;
+revoke execute on function public._notify_message_insert()           from public, anon, authenticated;
+revoke execute on function public._notify_message_read()             from public, anon, authenticated;
+revoke execute on function public._notify_session_end()              from public, anon, authenticated;
+revoke execute on function public._realtime_session_ok()             from public;
+grant execute on function public._realtime_session_ok()              to anon, authenticated;
 
 grant execute on function public.app_login(text, text)                  to anon, authenticated;
 grant execute on function public.app_me(uuid)                           to anon, authenticated;
@@ -705,12 +837,12 @@ grant execute on function public.app_start(uuid, uuid, text)            to anon,
 grant execute on function public.app_post(uuid, uuid, text)             to anon, authenticated;
 grant execute on function public.app_inbox(uuid)                        to anon, authenticated;
 grant execute on function public.app_thread(uuid, uuid, bigint)         to anon, authenticated;
+grant execute on function public.app_favorite(uuid, uuid, boolean)       to anon, authenticated;
 grant execute on function public.admin_overview(uuid)                   to anon, authenticated;
 grant execute on function public.admin_add_students(uuid, text[])       to anon, authenticated;
 grant execute on function public.admin_start_reset(uuid, uuid)          to anon, authenticated;
 grant execute on function public.admin_reset_status(uuid, text)         to anon, authenticated;
 grant execute on function public.admin_delete_student(uuid, uuid)       to anon, authenticated;
-grant execute on function public.admin_delete_message(uuid, bigint)     to anon, authenticated;
 
 notify pgrst, 'reload schema';
 

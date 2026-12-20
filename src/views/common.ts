@@ -5,12 +5,16 @@ import { LS_TOKEN, state, store, views } from "../state";
 
 export function logout(expired = false): void {
   const token = state.token;
-  if (token && !expired) rpc("app_logout", { p_token: token }).catch(() => undefined);
+  // Selalu hapus sesi di server (termasuk saat kedaluwarsa) supaya tidak tertinggal
+  // sebagai sesi "aktif" yang memblokir login berikutnya.
+  if (token) rpc("app_logout", { p_token: token }).catch(() => undefined);
   stopPoll();
   state.token = null;
   state.me = null;
   state.inboxFilter = "all";
   state.inboxQuery = "";
+  state.pickFilter = "all";
+  state.pickQuery = "";
   store.del(LS_TOKEN);
   document.title = "AnonTalk";
   views.login(expired ? "Sesi habis, silakan login lagi." : undefined);
@@ -102,6 +106,7 @@ export function newPasswordForm(
     err,
     a.el,
     b.el,
+    h("p", { class: "hint-line" }, "Minimal 6 karakter dan tidak boleh sama dengan username."),
     submit,
   );
 }

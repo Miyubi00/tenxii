@@ -26,6 +26,7 @@ export interface InboxItem {
   last_message_at: string;
   preview: string | null;
   last_mine: boolean | null;
+  favorite: boolean;
   unread: number;
 }
 
@@ -43,7 +44,7 @@ export interface Message {
 }
 
 export interface Thread {
-  conv: { id: string; kind: ConvKind; title: string };
+  conv: { id: string; kind: ConvKind; title: string; favorite: boolean };
   messages: Message[];
   peer_read: number;
 }

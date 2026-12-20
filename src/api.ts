@@ -4,7 +4,7 @@ import type { AppConfig } from "./types";
 export const ERR: Record<string, string> = {
   SESI_HABIS: "Sesi habis, login lagi.",
   LOGIN_GAGAL: "Username atau password salah.",
-  AKUN_SEDANG_AKTIF: "Akun ini masih login di perangkat lain. Minta admin reset password untuk memutus sesi.",
+  AKUN_SEDANG_AKTIF: "Akun ini masih aktif di perangkat atau tab lain. Tutup AnonTalk di sana lalu coba lagi 3 menit, atau minta admin reset password untuk memutus sesi.",
   TERLALU_BANYAK_PERCOBAAN: "Terlalu banyak percobaan. Coba lagi nanti.",
   WAJIB_GANTI_PASSWORD: "Ganti password awal dulu.",
   PASSWORD_PENDEK: "Password minimal 6 karakter.",
@@ -77,10 +77,12 @@ export async function rpc<T>(name: string, args: Record<string, unknown> = {}): 
 
 /** RPC yang butuh login: token disisipkan otomatis. */
 export async function call<T>(name: string, args: Record<string, unknown> = {}): Promise<T> {
+  const token = state.token;
   try {
-    return await rpc<T>(name, { p_token: state.token, ...args });
+    return await rpc<T>(name, { p_token: token, ...args });
   } catch (e) {
-    if (e instanceof ApiError) {
+    // Abaikan error dari permintaan lama kalau token sudah berganti (mis. baru login ulang).
+    if (e instanceof ApiError && state.token === token) {
       if (e.code === "SESI_HABIS") hooks.onExpired();
       else if (e.code === "WAJIB_GANTI_PASSWORD") hooks.onMustChange();
     }

@@ -13,6 +13,8 @@ export const TOUR_KEYS = {
   login: "sk_tour_login_v1",
   home: "sk_tour_home_v1",
   admin: "sk_tour_admin_v1",
+  chat: "sk_tour_chat_v1",
+  select: "sk_tour_select_v1",
 } as const;
 
 let endActive: (() => void) | null = null;
@@ -97,7 +99,13 @@ export function startTour(steps: TourStep[]): void {
     if (scroll && target) {
       const before = target.getBoundingClientRect();
       const pos = getComputedStyle(target).position;
-      if (before.width > 0 && before.height > 0 && pos !== "sticky" && pos !== "fixed") {
+      // Sudah terlihat penuh dan ada ruang untuk kartu (di bawah atau di atas)? Jangan digeser.
+      const need = Math.min(card.offsetHeight || 140, vh - margin * 2); // tinggi kartu yang sebenarnya
+      const fits =
+        before.top >= stickyTop(target) + 2 &&
+        before.bottom <= vh + 1 &&
+        (vh - margin - (before.bottom + pad + gap) >= need || before.top - pad - gap - margin >= need);
+      if (!fits && before.width > 0 && before.height > 0 && pos !== "sticky" && pos !== "fixed") {
         document.body.style.overflow = prevOverflow;
         const header = stickyTop(target);
         // Posisi target paling atas supaya sorotan tidak masuk ke bawah header sticky
@@ -130,21 +138,39 @@ export function startTour(steps: TourStep[]): void {
       const below = y + hgt + gap;
       const avail = vh - margin - below;
       const minCard = Math.min(140, vh - margin * 2);
-      if (avail >= minCard) {
+      const availAbove = y - gap - margin;
+      link.classList.remove("down");
+      // Utamakan posisi yang memuat seluruh kartu; kartu boleh di-scroll hanya bila terpaksa.
+      const mode: "below" | "above" | "center" =
+        avail >= ch ? "below" : availAbove >= ch ? "above" : avail >= minCard ? "below" : availAbove >= minCard ? "above" : "center";
+      if (mode === "below") {
         // Kartu selalu di bawah sorotan. Kalau ruang sempit, kartu bisa di-scroll.
         const left = Math.max(margin, Math.min(vw - cw - margin, x + w / 2 - cw / 2));
         card.style.left = Math.round(left) + "px";
         card.style.top = Math.round(below) + "px";
         if (ch > avail) card.style.maxHeight = Math.round(avail) + "px";
 
-        // Garis putus-putus dari tepi bawah sorotan ke kartu.
+        // Panah kecil di tepi atas kartu yang menunjuk ke elemen yang disorot.
         const cardCx = left + cw / 2;
         let lx = Math.max(x + 14, Math.min(x + w - 14, cardCx));
-        lx = Math.max(left + 16, Math.min(left + cw - 16, lx));
+        lx = Math.max(left + 26, Math.min(left + cw - 26, lx));
         link.style.display = "block";
-        link.style.left = Math.round(lx - 2) + "px";
-        link.style.top = Math.round(y + hgt) + "px";
-        link.style.height = Math.max(0, Math.round(below - (y + hgt))) + "px";
+        link.style.left = Math.round(lx - 9) + "px";
+        link.style.top = Math.round(below - 12) + "px";
+      } else if (mode === "above") {
+        // Target di dasar layar (mis. kolom balas): kartu di atas sorotan, panah menunjuk ke bawah.
+        const left = Math.max(margin, Math.min(vw - cw - margin, x + w / 2 - cw / 2));
+        const shownH = Math.min(ch, availAbove);
+        card.style.left = Math.round(left) + "px";
+        card.style.top = Math.round(y - gap - shownH) + "px";
+        if (ch > availAbove) card.style.maxHeight = Math.round(availAbove) + "px";
+        const cardCx = left + cw / 2;
+        let lx = Math.max(x + 14, Math.min(x + w - 14, cardCx));
+        lx = Math.max(left + 26, Math.min(left + cw - 26, lx));
+        link.classList.add("down");
+        link.style.display = "block";
+        link.style.left = Math.round(lx - 9) + "px";
+        link.style.top = Math.round(y - gap - 6) + "px";
       } else {
         // Target terlalu tinggi untuk layar: tampilkan kartu di tengah tanpa sorotan.
         root.classList.add("center");
@@ -170,7 +196,10 @@ export function startTour(steps: TourStep[]): void {
     icBox.replaceChildren(icon(step.icon));
     title.textContent = step.title;
     body.textContent = step.body;
-    dotEls.forEach((el, i) => el.classList.toggle("on", i === index));
+    dotEls.forEach((el, i) => {
+      el.classList.toggle("on", i === index);
+      el.classList.toggle("done", i < index);
+    });
     dots.setAttribute("aria-label", `Langkah ${index + 1} dari ${steps.length}`);
     back.classList.toggle("hidden", index === 0);
     skip.classList.toggle("hidden", last);
@@ -187,6 +216,7 @@ export function startTour(steps: TourStep[]): void {
   }
 
   function onKey(e: KeyboardEvent): void {
+    if (e.key === "Tab" || e.key.startsWith("Arrow")) root.classList.add("kbd"); // bingkai fokus hanya untuk pemakai keyboard
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();

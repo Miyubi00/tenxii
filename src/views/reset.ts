@@ -60,6 +60,7 @@ export async function viewReset(token: string): Promise<void> {
   const claim = c;
 
   const clock = h("b", null, "");
+  const timer = h("div", { class: "timer-pill", role: "timer", "aria-label": "Sisa waktu" }, "Sisa ", clock);
   const paint = (): void => {
     const left = Math.max(0, Math.round((claim.until - Date.now()) / 1000));
     clock.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
@@ -94,9 +95,9 @@ export async function viewReset(token: string): Promise<void> {
         h(
           "div",
           { class: "card" },
-          h("div", { class: "step-ic" }, icon("key")),
+          h("div", { class: "card-head" }, h("div", { class: "step-ic" }, icon("key")), timer),
           h("h2", { class: "title" }, "Buat password baru"),
-          h("p", { class: "muted lead" }, "Password baru untuk ", h("b", null, claim.name), " · ", clock),
+          h("p", { class: "muted lead" }, "Untuk akun ", h("b", null, claim.name), "."),
           form,
         ),
       ),

@@ -1,8 +1,53 @@
-import { call, errMsg } from "../api";
-import { avatar, clock, h, mount, poll, setChildren, stopPoll, toast } from "../dom";
+import { call, cfg, errMsg } from "../api";
+import { avatar, btn, clock, h, mount, poll, setChildren, stopPoll, toast, type Poller } from "../dom";
 import { icon } from "../icons";
+import { setRealtimeHandler } from "../realtime";
+import { openShareSheet } from "../share";
 import { state, views } from "../state";
-import type { Message, Thread } from "../types";
+import { TOUR_KEYS, startTour, tourOnce, type TourStep } from "../tour";
+import type { ConvKind, Message, Thread } from "../types";
+
+/** Tur singkat saat pertama kali membuka chat; isi kolom balas menyesuaikan jenis percakapan. */
+function chatTour(kind: ConvKind): TourStep[] {
+  return [
+    {
+      icon: "send",
+      target: '[data-tour="chat-compose"]',
+      title: "Balas di sini",
+      body:
+        kind === "in"
+          ? "Tulis balasanmu di kolom ini. Ingat, balasanmu tidak anonim, jadi pengirimnya tahu itu kamu."
+          : "Lanjutkan obrolan di kolom ini. Kamu tetap anonim di mata penerima.",
+    },
+    {
+      icon: "share",
+      target: '[data-tour="chat-share"]',
+      title: "Pamerin ke story",
+      body: "Tekan ikon ini buat bikin gambar story dari obrolan kalian. Kamu sendiri yang pilih pesan mana yang ditampilkan.",
+    },
+  ];
+}
+
+/** Tur cara membuat gambar story; muncul saat pertama kali masuk mode pilih pesan. */
+const SELECT_TOUR: TourStep[] = [
+  {
+    icon: "chat",
+    target: ".selecting .bubble.sel",
+    title: "Sentuh pesan buat milih",
+    body: "Pesan yang kelihatan di layar sudah terpilih otomatis. Sentuh gelembung chat buat nambah atau ngelepas. Scroll dulu kalau bagian yang kamu mau belum kelihatan.",
+  },
+  {
+    icon: "share",
+    target: ".selbar",
+    title: "Terus buat gambar",
+    body: "Tekan Buat gambar. Semua pesan yang kamu pilih jadi satu gambar; kalau banyak, ukurannya otomatis dikecilkan. Mau tetap rahasia? Centang Sembunyikan nama di pratinjau.",
+  },
+  {
+    icon: "send",
+    title: "Upload ke Instagram",
+    body: "Di HP, tekan Bagikan lalu pilih Instagram. Kalau nggak muncul, tekan Simpan dulu, lalu pilih gambarnya dari galeri waktu bikin story.",
+  },
+];
 
 /**
  * Layar chat. Hemat data: setelah muat awal, server hanya mengirim pesan BARU
@@ -17,7 +62,18 @@ export async function viewChat(convId: string): Promise<void> {
   let lastId = 0;
   let peerRead = 0;
   let first = true;
-  const receipts = new Map<number, HTMLElement>(); // pesan saya -> label "Dibaca"
+  const receipt = h("div", { class: "receipt hidden", "aria-live": "polite" }, "Terlihat");
+  const all: Message[] = []; // simpanan pesan untuk dibagikan sebagai gambar
+  let meta: { title: string; kind: ConvKind } | null = null;
+  // mode pilih pesan untuk dibagikan sebagai story
+  const bubbles = new Map<number, HTMLElement>();
+  const picked = new Set<number>();
+  let selecting = false;
+  let poller: Poller | null = null;
+  let reloadTimer: number | undefined;
+  let favorite = false;
+  let favPending = false;
+  let favSeq = 0;
 
   const msgs = h("div", { class: "msgs" });
   const whoName = h("b", null, "…");
@@ -29,7 +85,24 @@ export async function viewChat(convId: string): Promise<void> {
     { class: "iconbtn backbtn", type: "button", "aria-label": "Kembali ke daftar pesan", title: "Kembali", onclick: () => views.home() },
     icon("chevronLeft"),
   );
-  const top = h("div", { class: "topbar" }, back, h("div", { class: "who" }, whoAv, h("div", { class: "who-t" }, whoName, whoSub)));
+  const favBtn = h(
+    "button",
+    {
+      class: "iconbtn favbtn", type: "button", "aria-pressed": "false",
+      "aria-label": "Tambah ke favorit", title: "Tambah ke favorit",
+      onclick: () => void toggleFav(),
+    },
+    icon("star"),
+  );
+  const shareBtn = h(
+    "button",
+    {
+      class: "iconbtn", type: "button", "aria-label": "Bagikan ke story", title: "Bagikan ke story", "data-tour": "chat-share",
+      onclick: () => (selecting ? exitSelect() : enterSelect()),
+    },
+    icon("share"),
+  );
+  const top = h("div", { class: "topbar" }, back, h("div", { class: "who" }, whoAv, h("div", { class: "who-t" }, whoName, whoSub)), favBtn, shareBtn);
 
   const ta = h("textarea", { rows: 1, maxlength: 1000, placeholder: "Tulis balasan…", "aria-label": "Tulis pesan" });
   const send = h("button", { class: "btn pink send", type: "submit", "aria-label": "Kirim pesan" }, icon("send"));
@@ -37,6 +110,7 @@ export async function viewChat(convId: string): Promise<void> {
     "form",
     {
       class: "composer",
+      "data-tour": "chat-compose",
       onsubmit: async (e: Event) => {
         e.preventDefault();
         const text = ta.value.trim();
@@ -69,26 +143,163 @@ export async function viewChat(convId: string): Promise<void> {
     }
   });
 
-  mount(h("div", { class: "chat" }, top, msgs, composer));
-
-  function bubble(m: Message): HTMLElement {
-    const status = h("span", null, "");
-    if (m.mine) receipts.set(m.id, status);
-    return h(
+  const selInfo = h("b", { class: "sel-info", "aria-live": "polite" }, "Pilih pesan");
+  const makeBtn = btn("Buat gambar", {
+    cls: "pink small",
+    icon: "share",
+    onclick: () => {
+      const chosen = all.filter((m) => picked.has(m.id));
+      if (!chosen.length || !meta) return;
+      openShareSheet({ title: meta.title, kind: meta.kind, messages: chosen, className: cfg.CLASS_NAME ?? "Kelas" });
+    },
+  });
+  const selbar = h(
+    "div",
+    { class: "selbar hidden", role: "region", "aria-label": "Pilih pesan untuk story" },
+    h(
       "div",
-      { class: "bubble " + (m.mine ? "mine" : "theirs") },
-      m.body,
-      h(
-        "div",
-        { class: "time" },
-        clock(m.created_at),
-        m.mine ? status : null,
-      ),
-    );
+      { class: "sel-text" },
+      selInfo,
+      h("button", { class: "linkbtn", type: "button", onclick: () => startTour(SELECT_TOUR) }, "Panduan"),
+    ),
+    btn("Batal", { cls: "ghost small", onclick: () => exitSelect() }),
+    makeBtn,
+  );
+  const chatEl = h("div", { class: "chat" }, top, msgs, composer, selbar);
+  mount(chatEl);
+
+  function paintFav(): void {
+    const label = favorite ? "Hapus dari favorit" : "Tambah ke favorit";
+    favBtn.classList.toggle("on", favorite);
+    favBtn.setAttribute("aria-pressed", String(favorite));
+    favBtn.setAttribute("aria-label", label);
+    favBtn.title = label;
   }
 
-  function paintReceipts(): void {
-    for (const [id, el] of receipts) el.textContent = id <= peerRead ? " · Dibaca" : "";
+  async function toggleFav(): Promise<void> {
+    if (favPending) return;
+    const next = !favorite;
+    favPending = true;
+    favSeq++;
+    favorite = next;
+    paintFav();
+    try {
+      await call("app_favorite", { p_conv: convId, p_on: next });
+    } catch (e) {
+      if (state.view === "chat" && state.convId === convId) {
+        favorite = !next;
+        toast(errMsg(e), "bad");
+      }
+    } finally {
+      favPending = false;
+      if (state.view === "chat" && state.convId === convId) paintFav();
+    }
+  }
+
+  function scheduleLoad(): void {
+    window.clearTimeout(reloadTimer);
+    reloadTimer = window.setTimeout(() => {
+      reloadTimer = undefined;
+      if (state.view !== "chat" || state.convId !== convId) return;
+      void load().catch(() => undefined);
+    }, 50);
+  }
+  setRealtimeHandler((e) => {
+    if (e.type === "status") {
+      if (e.connected) scheduleLoad();
+      else poller?.kick();
+      return;
+    }
+    if (e.type === "resume") return scheduleLoad();
+    if ((e.type === "message" || e.type === "read") && e.conv === convId) scheduleLoad();
+  });
+
+  function mark(el: HTMLElement, id: number): void {
+    const on = picked.has(id);
+    el.tabIndex = 0;
+    el.setAttribute("role", "checkbox");
+    el.setAttribute("aria-checked", String(on));
+    el.classList.toggle("sel", on);
+  }
+  function unmark(el: HTMLElement): void {
+    el.removeAttribute("tabindex");
+    el.removeAttribute("role");
+    el.removeAttribute("aria-checked");
+    el.classList.remove("sel");
+  }
+  function updateBar(): void {
+    selInfo.textContent = picked.size ? `${picked.size} dipilih` : "Pilih pesan";
+    makeBtn.disabled = picked.size === 0;
+  }
+  function toggle(id: number): void {
+    if (picked.has(id)) picked.delete(id);
+    else picked.add(id);
+    const el = bubbles.get(id);
+    if (el) mark(el, id);
+    updateBar();
+  }
+  function enterSelect(): void {
+    if (!meta || !all.length) return void toast("Belum ada pesan untuk dibagikan", "bad");
+    selecting = true;
+    picked.clear();
+    chatEl.classList.add("selecting");
+    composer.classList.add("hidden");
+    selbar.classList.remove("hidden");
+    shareBtn.setAttribute("aria-pressed", "true");
+    // pesan yang sedang terlihat di layar langsung terpilih; sisanya bisa ditambah/dikurangi
+    const mr = msgs.getBoundingClientRect();
+    for (const m of all) {
+      const el = bubbles.get(m.id);
+      if (!el) continue;
+      const r = el.getBoundingClientRect();
+      const overlap = Math.min(r.bottom, mr.bottom) - Math.max(r.top, mr.top);
+      if (overlap >= r.height * 0.5) picked.add(m.id);
+    }
+    for (const [id, el] of bubbles) mark(el, id);
+    updateBar();
+    tourOnce(TOUR_KEYS.select, SELECT_TOUR);
+  }
+  function exitSelect(): void {
+    selecting = false;
+    picked.clear();
+    chatEl.classList.remove("selecting");
+    composer.classList.remove("hidden");
+    selbar.classList.add("hidden");
+    shareBtn.setAttribute("aria-pressed", "false");
+    for (const el of bubbles.values()) unmark(el);
+  }
+  msgs.addEventListener("click", (e) => {
+    if (!selecting) return;
+    const el = (e.target as HTMLElement).closest<HTMLElement>(".bubble");
+    if (el?.dataset.id) toggle(Number(el.dataset.id));
+  });
+  msgs.addEventListener("keydown", (e) => {
+    if (!selecting || (e.key !== "Enter" && e.key !== " ")) return;
+    const el = (e.target as HTMLElement).closest<HTMLElement>(".bubble");
+    if (!el?.dataset.id) return;
+    e.preventDefault();
+    toggle(Number(el.dataset.id));
+  });
+
+  function bubble(m: Message): HTMLElement {
+    const el = h(
+      "div",
+      { class: "bubble " + (m.mine ? "mine" : "theirs"), "data-id": String(m.id) },
+      m.body,
+      h("div", { class: "time" }, clock(m.created_at)),
+    );
+    bubbles.set(m.id, el);
+    if (selecting) mark(el, m.id);
+    return el;
+  }
+
+  function paintReceipts(): boolean {
+    const last = all[all.length - 1];
+    const seen = last !== undefined && last.mine && last.id <= peerRead;
+    const changed = receipt.classList.contains("hidden") === seen;
+    receipt.classList.toggle("hidden", !seen);
+    if (seen && msgs.lastElementChild !== receipt) msgs.append(receipt);
+    return changed;
   }
 
   // Pemuatan diserialkan: polling dan kirim pesan tidak boleh berjalan bersamaan
@@ -102,14 +313,22 @@ export async function viewChat(convId: string): Promise<void> {
 
   /** true bila ada pesan baru atau status baca berubah. */
   async function doLoad(): Promise<boolean> {
+    const favSeqAtStart = favSeq;
     const d = await call<Thread>("app_thread", { p_conv: convId, p_after: lastId });
     if (state.view !== "chat" || state.convId !== convId) return false;
 
+    meta = { title: d.conv.title, kind: d.conv.kind };
     setChildren(whoAv, avatar(d.conv.title, true));
     whoName.textContent = d.conv.title;
     whoSub.textContent = d.conv.kind === "in" ? "Pengirim anonim" : "Kamu mengirim anonim";
+    if (!favPending && favSeqAtStart === favSeq) {
+      favorite = Boolean(d.conv.favorite);
+      paintFav();
+    }
 
     let changed = false;
+    let stick = false;
+    const nearBottomAtStart = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 140;
     if (first) {
       first = false;
       msgs.append(
@@ -125,27 +344,32 @@ export async function viewChat(convId: string): Promise<void> {
     }
 
     if (d.messages.length) {
-      const nearBottom = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 140;
       const hadAny = lastId > 0;
       const mineNew = d.messages.some((m) => m.mine);
+      all.push(...d.messages);
       msgs.append(...d.messages.map(bubble));
       lastId = d.messages[d.messages.length - 1]!.id;
-      if (!hadAny || nearBottom || mineNew) msgs.scrollTop = msgs.scrollHeight;
+      stick = !hadAny || nearBottomAtStart || mineNew;
       changed = true;
     }
     if (d.peer_read > peerRead) {
       peerRead = d.peer_read;
       changed = true;
     }
-    paintReceipts();
+    const receiptChanged = paintReceipts();
+    if (stick || (receiptChanged && nearBottomAtStart)) msgs.scrollTop = msgs.scrollHeight;
     return changed;
   }
 
   try {
     await load();
+    const kind = (meta as { kind: ConvKind } | null)?.kind;
+    if (kind && state.view === "chat" && state.convId === convId) tourOnce(TOUR_KEYS.chat, chatTour(kind));
   } catch (e) {
     toast(errMsg(e), "bad");
   }
-  const poller = poll(load, { base: 4000, max: 20000 });
-  ta.addEventListener("focus", () => poller.kick());
+  // Jaring pengaman: saat Realtime aktif, poller melambat sendiri sampai jeda
+  // maksimum; saat koneksi putus, status handler meng-kick-nya kembali cepat.
+  poller = poll(load, { base: 4000, max: 20000 });
+  ta.addEventListener("focus", () => poller?.kick());
 }

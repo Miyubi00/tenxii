@@ -57,7 +57,7 @@ export function viewLogin(msg?: string): void {
     class: "input", id: "u", autocomplete: "username", autocapitalize: "none",
     autocorrect: "off", spellcheck: "false", placeholder: "contoh: budi", required: true,
   });
-  const pass = passwordField("Password", "current-password");
+  const pass = passwordField("Password", "current-password", "password dari admin");
   const submit = btn("Masuk", { cls: "pink block", type: "submit", icon: "logout" });
   const label = submit.querySelector("span")!;
   const qrBtn = btn("Lupa password? Scan QR", { cls: "ghost block", icon: "qr", onclick: () => openQrScanner() });
