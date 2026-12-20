@@ -20,6 +20,12 @@ function chatTour(kind: ConvKind): TourStep[] {
           : "Lanjutkan obrolan di kolom ini. Kamu tetap anonim di mata penerima.",
     },
     {
+      icon: "star",
+      target: '[data-tour="chat-fav"]',
+      title: "Tandai favorit",
+      body: "Tekan bintang ini buat menandai obrolan sebagai favorit. Nanti gampang dicari lewat filter Favorit di tab Pesan.",
+    },
+    {
       icon: "share",
       target: '[data-tour="chat-share"]',
       title: "Pamerin ke story",
@@ -89,7 +95,7 @@ export async function viewChat(convId: string): Promise<void> {
     "button",
     {
       class: "iconbtn favbtn", type: "button", "aria-pressed": "false",
-      "aria-label": "Tambah ke favorit", title: "Tambah ke favorit",
+      "aria-label": "Tambah ke favorit", title: "Tambah ke favorit", "data-tour": "chat-fav",
       onclick: () => void toggleFav(),
     },
     icon("star"),

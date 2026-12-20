@@ -13,7 +13,7 @@ export const TOUR_KEYS = {
   login: "sk_tour_login_v1",
   home: "sk_tour_home_v1",
   admin: "sk_tour_admin_v1",
-  chat: "sk_tour_chat_v1",
+  chat: "sk_tour_chat_v2",
   select: "sk_tour_select_v1",
 } as const;
 
