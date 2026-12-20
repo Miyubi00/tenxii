@@ -11,7 +11,10 @@ interface BarcodeDetectorLike {
   detect(source: CanvasImageSource): Promise<Barcode[]>;
 }
 type BarcodeDetectorCtor = new (opts: { formats: string[] }) => BarcodeDetectorLike;
-type Decode = (video: HTMLVideoElement) => Promise<string | null>;
+interface Decoder {
+  decode: (video: HTMLVideoElement) => Promise<string | null>;
+  dispose: () => void;
+}
 
 /** Ambil token reset dari isi QR (berupa tautan lengkap). */
 export function resetTokenFromText(text: string): string | null {
@@ -27,28 +30,37 @@ function camError(e: unknown): string {
 }
 
 /** BarcodeDetector bawaan browser bila ada; jika tidak, jsQR diunduh saat dibutuhkan. */
-async function pickDecoder(): Promise<Decode> {
+async function pickDecoder(): Promise<Decoder> {
   const BD = (window as unknown as { BarcodeDetector?: BarcodeDetectorCtor }).BarcodeDetector;
   if (BD) {
     try {
       const det = new BD({ formats: ["qr_code"] });
-      return async (v) => (await det.detect(v))[0]?.rawValue ?? null;
+      return {
+        decode: async (v) => (await det.detect(v))[0]?.rawValue ?? null,
+        dispose: () => undefined,
+      };
     } catch { /* lanjut ke jsQR */ }
   }
   const { default: jsQR } = await import("jsqr");
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
-  return async (v) => {
-    const vw = v.videoWidth, vh = v.videoHeight;
-    if (!vw || !vh) return null;
-    const scale = Math.min(1, 640 / Math.max(vw, vh));
-    const w = Math.max(1, Math.round(vw * scale));
-    const ht = Math.max(1, Math.round(vh * scale));
-    canvas.width = w;
-    canvas.height = ht;
-    ctx.drawImage(v, 0, 0, w, ht);
-    const px = ctx.getImageData(0, 0, w, ht);
-    return jsQR(px.data, w, ht, { inversionAttempts: "dontInvert" })?.data ?? null;
+  return {
+    decode: async (v) => {
+      const vw = v.videoWidth, vh = v.videoHeight;
+      if (!vw || !vh) return null;
+      const scale = Math.min(1, 640 / Math.max(vw, vh));
+      const w = Math.max(1, Math.round(vw * scale));
+      const ht = Math.max(1, Math.round(vh * scale));
+      if (canvas.width !== w) canvas.width = w;
+      if (canvas.height !== ht) canvas.height = ht;
+      ctx.drawImage(v, 0, 0, w, ht);
+      const px = ctx.getImageData(0, 0, w, ht);
+      return jsQR(px.data, w, ht, { inversionAttempts: "dontInvert" })?.data ?? null;
+    },
+    dispose: () => {
+      canvas.width = 0;
+      canvas.height = 0;
+    },
   };
 }
 
@@ -89,11 +101,10 @@ export function openQrScanner(): void {
   );
 
   let stopped = false;
-  let raf = 0;
+  let scanTimer = 0;
   let stream: MediaStream | null = null;
-  let decode: Decode | null = null;
+  let decoder: Decoder | null = null;
   let busy = false;
-  let lastScan = 0;
   let lastBad = 0;
 
   function setNote(msg: string, bad = false): void {
@@ -109,12 +120,14 @@ export function openQrScanner(): void {
   function stop(): void {
     if (stopped) return;
     stopped = true;
-    cancelAnimationFrame(raf);
+    window.clearTimeout(scanTimer);
     window.removeEventListener("keydown", onKey);
     if (stream) {
       stream.getTracks().forEach((t) => t.stop());
       stream = null;
     }
+    decoder?.dispose();
+    decoder = null;
     video.srcObject = null;
   }
 
@@ -141,17 +154,22 @@ export function openQrScanner(): void {
     location.hash = "#/reset/" + token;
   }
 
-  async function loop(now: number): Promise<void> {
+  function schedule(): void {
     if (stopped) return;
-    raf = requestAnimationFrame((t) => void loop(t));
-    if (busy || !decode || video.readyState < 2 || !video.videoWidth || now - lastScan < 120) return;
-    lastScan = now;
-    busy = true;
-    try {
-      const text = await decode(video);
-      if (text && !stopped) handle(text);
-    } catch { /* coba frame berikutnya */ }
-    busy = false;
+    scanTimer = window.setTimeout(() => void tick(), 150);
+  }
+
+  async function tick(): Promise<void> {
+    if (stopped) return;
+    if (!busy && decoder && video.readyState >= 2 && video.videoWidth) {
+      busy = true;
+      try {
+        const text = await decoder.decode(video);
+        if (text && !stopped) handle(text);
+      } catch { /* coba frame berikutnya */ }
+      busy = false;
+    }
+    schedule();
   }
 
   async function start(): Promise<void> {
@@ -161,11 +179,15 @@ export function openQrScanner(): void {
       return fail("Kamera tidak tersedia. Buka situs lewat HTTPS.");
     }
     try {
-      if (!decode) decode = await pickDecoder();
-      if (stopped) return;
+      if (!decoder) decoder = await pickDecoder();
+      if (stopped) {
+        decoder.dispose();
+        decoder = null;
+        return;
+      }
       const media = await navigator.mediaDevices.getUserMedia({
         audio: false,
-        video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        video: { facingMode: { ideal: "environment" }, width: { ideal: 640 }, height: { ideal: 480 } },
       });
       if (stopped) {
         media.getTracks().forEach((t) => t.stop());
@@ -176,8 +198,7 @@ export function openQrScanner(): void {
       await video.play();
       if (stopped) return;
       setNote(HINT);
-      lastScan = 0;
-      raf = requestAnimationFrame((t) => void loop(t));
+      schedule();
     } catch (e) {
       if (!stopped) fail(camError(e));
     }

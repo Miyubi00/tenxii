@@ -119,9 +119,22 @@ interface Item {
   h: number;
 }
 
+let measureCanvas: HTMLCanvasElement | null = null;
+let measureCtx: CanvasRenderingContext2D | null = null;
+
+function getMeasureCtx(): CanvasRenderingContext2D {
+  if (!measureCtx) {
+    measureCanvas = document.createElement("canvas");
+    measureCanvas.width = 1;
+    measureCanvas.height = 1;
+    measureCtx = measureCanvas.getContext("2d")!;
+  }
+  return measureCtx;
+}
+
 /** Ukur semua pesan (baris, lebar, tinggi gelembung). */
 function measure(messages: Message[], maxTextW = MAX_TEXT_W, maxLines = MAX_LINES): Item[] {
-  const ctx = document.createElement("canvas").getContext("2d")!;
+  const ctx = getMeasureCtx();
   return messages.map((m) => {
     ctx.font = `500 40px ${FONT}`;
     let lines = wrap(ctx, m.body, maxTextW);
@@ -190,17 +203,24 @@ function drawImage(inp: ShareInput, hide: boolean, hideClass: boolean, f: Fit): 
   cv.height = H;
   const ctx = cv.getContext("2d")!;
 
-  // latar kertas bertitik, sama seperti di aplikasi
+  // latar kertas bertitik lewat pola 44x44 (hemat ratusan panggilan arc per render)
   ctx.fillStyle = PAPER;
   ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = "rgba(28,27,51,.08)";
-  for (let y = 22; y < H; y += 44) {
-    for (let x = 22; x < W; x += 44) {
-      ctx.beginPath();
-      ctx.arc(x, y, 3, 0, Math.PI * 2);
-      ctx.fill();
-    }
+  const tile = document.createElement("canvas");
+  tile.width = 44;
+  tile.height = 44;
+  const tctx = tile.getContext("2d")!;
+  tctx.fillStyle = "rgba(28,27,51,.08)";
+  tctx.beginPath();
+  tctx.arc(22, 22, 3, 0, Math.PI * 2);
+  tctx.fill();
+  const pat = ctx.createPattern(tile, "repeat");
+  if (pat) {
+    ctx.fillStyle = pat;
+    ctx.fillRect(0, 0, W, H);
   }
+  tile.width = 0;
+  tile.height = 0;
 
   // kepala: siapa lawan bicara (dihapus total bila nama disembunyikan)
   if (!hide) {
@@ -273,7 +293,18 @@ function drawImage(inp: ShareInput, hide: boolean, hideClass: boolean, f: Fit): 
 }
 
 function toBlob(cv: HTMLCanvasElement): Promise<Blob> {
-  return new Promise((resolve, reject) => cv.toBlob((b) => (b ? resolve(b) : reject(new Error("Gagal membuat gambar."))), "image/png"));
+  return new Promise((resolve, reject) =>
+    cv.toBlob(
+      (b) => {
+        // Lepas backing-store bitmap 1080x1920 (~8 MB) segera setelah diekspor ke PNG.
+        cv.width = 0;
+        cv.height = 0;
+        if (b) resolve(b);
+        else reject(new Error("Gagal membuat gambar."));
+      },
+      "image/png",
+    ),
+  );
 }
 
 function canShareFiles(): boolean {
@@ -340,6 +371,8 @@ export function openShareSheet(inp: ShareInput): void {
     seq++;
     window.removeEventListener("keydown", onKey, true);
     urls.forEach((u) => URL.revokeObjectURL(u));
+    urls = [];
+    blobs = [];
     sheet.remove();
   };
 

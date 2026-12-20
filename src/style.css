@@ -365,9 +365,13 @@ h1,h2,h3{font-weight:800;line-height:1.15}
 .scan .iconbtn:active{background:rgba(255,255,255,.22)}
 .scan-view{position:relative;width:min(100%,58dvh);aspect-ratio:1;border-radius:24px;overflow:hidden;background:#000;border:3px solid #fff}
 .scan-video{width:100%;height:100%;object-fit:cover;display:block}
-.scan-frame{position:absolute;inset:16%;border-radius:14px;box-shadow:0 0 0 999px rgba(28,27,51,.45);pointer-events:none}
-.scan-frame::after{content:"";position:absolute;left:8px;right:8px;top:6%;height:3px;border-radius:99px;background:var(--yellow);box-shadow:0 0 12px var(--yellow);animation:scan-sweep 2.2s ease-in-out infinite alternate}
-@keyframes scan-sweep{to{top:94%}}
+.scan-frame{position:absolute;inset:16%;border-radius:14px;box-shadow:0 0 0 100vmax rgba(28,27,51,.45);pointer-events:none}
+.scan-frame::after{
+  content:"";position:absolute;inset:6% 8px;will-change:transform;
+  background:linear-gradient(transparent 0,rgba(255,210,63,.45) 3px,var(--yellow) 6px,var(--yellow) 9px,rgba(255,210,63,.45) 12px,transparent 15px) center top/100% 15px no-repeat;
+  animation:scan-sweep 2.2s ease-in-out infinite alternate;
+}
+@keyframes scan-sweep{from{transform:translateY(0)}to{transform:translateY(calc(100% - 15px))}}
 .scan-frame i{position:absolute;width:34px;height:34px;border:5px solid var(--yellow);border-radius:8px}
 .scan-frame i:nth-child(1){top:-3px;left:-3px;border-right:0;border-bottom:0;border-top-left-radius:16px}
 .scan-frame i:nth-child(2){top:-3px;right:-3px;border-left:0;border-bottom:0;border-top-right-radius:16px}
@@ -466,7 +470,7 @@ h1,h2,h3{font-weight:800;line-height:1.15}
 .tour.center{display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(28,27,51,.72)}
 .tour-spot{
   position:fixed;z-index:1;border:3px solid var(--yellow);border-radius:16px;pointer-events:none;
-  box-shadow:0 0 0 9999px rgba(28,27,51,.72);transition:left .18s,top .18s,width .18s,height .18s;
+  box-shadow:0 0 0 100vmax rgba(28,27,51,.72);transition:left .18s,top .18s,width .18s,height .18s;
 }
 .tour.center .tour-spot,.tour.center .tour-link{display:none}
 .tour-link.down{border-width:0 3px 3px 0;border-radius:0 0 5px 0}

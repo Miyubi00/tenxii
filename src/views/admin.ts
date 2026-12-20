@@ -38,10 +38,12 @@ function copy(text: string): void {
 function downloadCsv(rows: Cred[]): void {
   const esc = (s: string) => `"${s.replace(/"/g, '""')}"`;
   const csv = "Nama,Username,Password awal\n" + rows.map((r) => [esc(r.name), r.username, r.password].join(",")).join("\n");
-  const a = h("a", { href: URL.createObjectURL(new Blob([csv], { type: "text/csv" })), download: "akun-anontalk.csv" });
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+  const a = h("a", { href: url, download: "akun-anontalk.csv" });
   document.body.append(a);
   a.click();
   a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function modal(label: string, ...content: (HTMLElement | null)[]): { sheet: HTMLElement; close: () => void } {
@@ -158,7 +160,7 @@ async function openResetQr(s: AdminStudent): Promise<void> {
       else setChildren(qrBox, h("div", { class: "done" }, icon("check")));
     };
 
-    const countdown = window.setInterval(() => {
+    const updateCountdown = (): void => {
       const left = deadline - Date.now();
       if (left <= 0) return end("QR kedaluwarsa.", false);
       barFill.style.width = (left / (r.expires_in * 1000)) * 100 + "%";
@@ -168,7 +170,9 @@ async function openResetQr(s: AdminStudent): Promise<void> {
       say(mins > 0
         ? `Berlaku ${mins} menit${rest ? ` ${rest} detik` : ""} lagi`
         : `Berlaku ${rest} detik lagi`);
-    }, 250);
+    };
+    updateCountdown();
+    const countdown = window.setInterval(updateCountdown, 1000);
 
     const status = window.setInterval(async () => {
       if (finished) return;
