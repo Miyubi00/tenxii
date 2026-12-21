@@ -35,6 +35,16 @@ const PAD_BOTTOM = 20;
 const TIME_H = 26;
 const MAX_TEXT_W = 700;
 const MAX_LINES = 16;
+const R_LABEL_SIZE = 28;
+const R_LABEL_H = 38;
+const R_TEXT_SIZE = 32;
+const R_LINE_H = 42;
+const R_PAD_X = 24;
+const R_PAD_Y = 14;
+const R_BAR_W = 6;
+const R_BAR_GAP = 14;
+const R_GAP = 20;
+const R_MAX_LINES = 2;
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -55,7 +65,7 @@ function path(ctx: Ctx, x: number, y: number, w: number, hh: number, [tl, tr, br
 /** Kotak bergaya AnonTalk: isi warna, garis tebal, bayangan keras. */
 function box(
   ctx: Ctx, x: number, y: number, w: number, hh: number, fill: string,
-  radii: [number, number, number, number], shadow = 8, line = 6,
+  radii: [number, number, number, number], shadow = 8, line = 6, stroke = INK,
 ): void {
   if (shadow) {
     ctx.save();
@@ -70,7 +80,7 @@ function box(
   ctx.fill();
   ctx.lineWidth = line;
   ctx.lineJoin = "round";
-  ctx.strokeStyle = INK;
+  ctx.strokeStyle = stroke;
   ctx.stroke();
 }
 
@@ -110,11 +120,40 @@ function wrap(ctx: Ctx, text: string, maxW: number): string[] {
   return out;
 }
 
+function clampLines(ctx: Ctx, text: string, maxW: number, maxLines: number): string[] {
+  const lines = wrap(ctx, text, maxW);
+  if (lines.length <= maxLines) return lines;
+  const kept = lines.slice(0, maxLines);
+  kept[maxLines - 1] = ellipsize(ctx, (kept[maxLines - 1] ?? "") + "…", maxW);
+  return kept;
+}
+
+function replyLabel(m: Message, title: string): string {
+  const r = m.reply;
+  if (!r) return "";
+  return m.mine
+    ? r.mine ? "Kamu membalas dirimu sendiri" : "Kamu membalas " + title
+    : r.mine ? "Membalas kamu" : "Membalas dirinya sendiri";
+}
+
+interface ItemReply {
+  label: string;
+  labelW: number;
+  lines: string[];
+  boxW: number;
+  boxH: number;
+  rowW: number;
+  areaH: number;
+}
+
 interface Item {
   m: Message;
   lines: string[];
   w: number;
   h: number;
+  mw: number;
+  mh: number;
+  reply: ItemReply | null;
 }
 
 let measureCanvas: HTMLCanvasElement | null = null;
@@ -131,18 +170,44 @@ function getMeasureCtx(): CanvasRenderingContext2D {
 }
 
 /** Ukur semua pesan (baris, lebar, tinggi gelembung). */
-function measure(messages: Message[], maxTextW = MAX_TEXT_W, maxLines = MAX_LINES): Item[] {
+function measure(messages: Message[], title: string, maxTextW = MAX_TEXT_W, maxLines = MAX_LINES): Item[] {
   const ctx = getMeasureCtx();
   return messages.map((m) => {
     ctx.font = `500 40px ${FONT}`;
     let lines = wrap(ctx, m.body, maxTextW);
     if (lines.length > maxLines) lines = [...lines.slice(0, maxLines - 1), (lines[maxLines - 1] ?? "").replace(/.{0,1}$/, "") + "…"];
     const textW = Math.max(0, ...lines.map((l) => ctx.measureText(l).width));
+
+    let reply: ItemReply | null = null;
+    if (m.reply) {
+      ctx.font = `700 ${R_LABEL_SIZE}px ${FONT}`;
+      const label = ellipsize(ctx, replyLabel(m, title), maxTextW);
+      const labelW = ctx.measureText(label).width;
+      ctx.font = `600 ${R_TEXT_SIZE}px ${FONT}`;
+      const qMaxW = Math.max(120, maxTextW - R_BAR_W - R_BAR_GAP - R_PAD_X * 2 - 6);
+      const qLines = clampLines(ctx, m.reply.body, qMaxW, R_MAX_LINES);
+      const qTextW = Math.max(0, ...qLines.map((l) => ctx.measureText(l).width));
+      const boxW = Math.ceil(Math.min(maxTextW - R_BAR_W - R_BAR_GAP, Math.max(qTextW, 36) + R_PAD_X * 2));
+      const boxH = R_PAD_Y * 2 + qLines.length * R_LINE_H;
+      const rowW = boxW + R_BAR_GAP + R_BAR_W;
+      reply = {
+        label,
+        labelW,
+        lines: qLines,
+        boxW,
+        boxH,
+        rowW,
+        areaH: R_LABEL_H + boxH + R_GAP,
+      };
+    }
+
     ctx.font = `600 26px ${FONT}`;
     const timeW = ctx.measureText(clock(m.created_at)).width;
-    const w = Math.ceil(Math.max(textW, timeW) + PAD_X * 2);
-    const hh = PAD_TOP + lines.length * LINE_H + 6 + TIME_H + PAD_BOTTOM;
-    return { m, lines, w, h: hh };
+    const mw = Math.ceil(Math.max(textW, timeW) + PAD_X * 2);
+    const mh = PAD_TOP + lines.length * LINE_H + 6 + TIME_H + PAD_BOTTOM;
+    const w = Math.max(mw, reply ? Math.ceil(Math.max(reply.labelW, reply.rowW)) : 0);
+    const h = mh + (reply?.areaH ?? 0);
+    return { m, lines, w, h, mw, mh, reply };
   });
 }
 
@@ -187,14 +252,14 @@ function heightOf(items: Item[], gap: number): number {
  * (skala terbesar yang masih muat). Saat dikecilkan, teks dibungkus lebih lebar supaya gelembung
  * tidak terlalu tinggi dan tulisan tetap sebesar mungkin.
  */
-function fit(messages: Message[], look: Pick<Look, "theme" | "hide" | "hideClass">): Fit {
+function fit(messages: Message[], look: Pick<Look, "theme" | "hide" | "hideClass" | "name">): Fit {
   const th = look.theme;
   const gap = GAP_BY[th];
   const top = look.hide ? HEADER_Y : TOP_BY[th];
   const bottom = look.hideClass ? AREA_BOTTOM_NO_SIG : AREA_BOTTOM;
   const area = bottom - top - RESERVE_BY[th];
   const attempt = (msgs: Message[], sc: number): Item[] | null => {
-    const items = measure(msgs, MAX_TEXT_W / sc, Math.round(MAX_LINES / sc));
+    const items = measure(msgs, look.name, MAX_TEXT_W / sc, Math.round(MAX_LINES / sc));
     return heightOf(items, gap) * sc <= area ? items : null;
   };
 
@@ -209,7 +274,7 @@ function fit(messages: Message[], look: Pick<Look, "theme" | "hide" | "hideClass
       start++;
       best = attempt(messages.slice(start), MIN_SCALE);
     }
-    return { items: best ?? measure(messages.slice(-1), MAX_TEXT_W / MIN_SCALE), scale: MIN_SCALE, dropped: start };
+    return { items: best ?? measure(messages.slice(-1), look.name, MAX_TEXT_W / MIN_SCALE), scale: MIN_SCALE, dropped: start };
   }
   let lo = MIN_SCALE;
   let hi = 1;
@@ -334,34 +399,84 @@ function drawHeader(ctx: Ctx, look: Look): void {
 function drawItem(ctx: Ctx, theme: ShareTheme, it: Item, i: number, bx: number, y: number): void {
   const mine = it.m.mine;
   const cx = bx + it.w / 2;
+  const reply = it.reply;
+  const mainX = mine ? bx + it.w - it.mw : bx;
+  const mainY = y + (reply?.areaH ?? 0);
   let textCol = INK;
   let timeCol = SOFT;
   ctx.save();
   if (theme === "catatan") rotAbout(ctx, cx, y + it.h / 2, mine ? 0.022 : i % 2 ? 0.026 : -0.03);
+
+  // Balasan: label + bubble kutipan terpisah dengan garis di sisi luar, seperti di chat.
+  if (reply) {
+    // Kartu tema sticker berwarna putih, jadi teks label & garis kutipan harus gelap.
+    const onDark = theme === "komik";
+    const labelCol = onDark ? "rgba(255,255,255,.88)" : "rgba(28,27,51,.62)";
+    const barCol = onDark ? "rgba(255,255,255,.8)" : "rgba(28,27,51,.35)";
+    const quotedMine = Boolean(it.m.reply?.mine);
+    const qFill = quotedMine
+      ? theme === "catatan" ? "#8ff0d0" : theme === "komik" ? YELLOW : BLUE
+      : "#fff";
+    const qTextCol = quotedMine && theme === "sticker" ? "rgba(255,255,255,.92)" : "rgba(28,27,51,.74)";
+    const qStroke = quotedMine && theme === "sticker" ? "rgba(28,27,51,.6)" : "rgba(28,27,51,.42)";
+    const qRadius = theme === "catatan" ? 6 : theme === "komik" ? 34 : 28;
+
+    ctx.font = `700 ${R_LABEL_SIZE}px ${FONT}`;
+    ctx.fillStyle = labelCol;
+    ctx.textAlign = mine ? "right" : "left";
+    ctx.fillText(reply.label, mine ? bx + it.w : bx, y + R_LABEL_H - 9);
+
+    const rowTop = y + R_LABEL_H;
+    const rowLeft = mine ? bx + it.w - reply.rowW : bx;
+    const qx = mine ? rowLeft : rowLeft + R_BAR_W + R_BAR_GAP;
+    const barX = mine ? rowLeft + reply.boxW + R_BAR_GAP : rowLeft;
+    box(ctx, qx, rowTop, reply.boxW, reply.boxH, qFill, [qRadius, qRadius, qRadius, qRadius], 4, 5, qStroke);
+
+    const barH = Math.min(reply.boxH - 16, R_LINE_H + (reply.lines.length - 1) * 22);
+    const barTop = rowTop + (reply.boxH - barH) / 2;
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineWidth = R_BAR_W;
+    ctx.strokeStyle = barCol;
+    ctx.beginPath();
+    ctx.moveTo(barX + R_BAR_W / 2, barTop);
+    ctx.lineTo(barX + R_BAR_W / 2, barTop + barH);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.font = `600 ${R_TEXT_SIZE}px ${FONT}`;
+    ctx.fillStyle = qTextCol;
+    ctx.textAlign = "left";
+    reply.lines.forEach((line, k) => {
+      ctx.fillText(line, qx + R_PAD_X, rowTop + R_PAD_Y + 30 + k * R_LINE_H);
+    });
+  }
+
   if (theme === "sticker") {
-    box(ctx, bx, y, it.w, it.h, mine ? BLUE : "#fff", mine ? [42, 42, 12, 42] : [42, 42, 42, 12], 6, 5);
+    box(ctx, mainX, mainY, it.mw, it.mh, mine ? BLUE : "#fff", mine ? [42, 42, 12, 42] : [42, 42, 42, 12], 6, 5);
     if (mine) {
       textCol = "#fff";
       timeCol = "rgba(255,255,255,.82)";
     }
   } else if (theme === "catatan") {
-    box(ctx, bx, y, it.w, it.h, mine ? "#8ff0d0" : i % 2 ? "#ffb3d1" : "#ffe66d", [6, 6, 6, 6], 6, 5);
+    const mcx = mainX + it.mw / 2;
+    box(ctx, mainX, mainY, it.mw, it.mh, mine ? "#8ff0d0" : i % 2 ? "#ffb3d1" : "#ffe66d", [6, 6, 6, 6], 6, 5);
     ctx.fillStyle = "rgba(255,255,255,.75)"; // selotip
-    ctx.fillRect(cx - 60, y - 18, 120, 36);
+    ctx.fillRect(mcx - 60, mainY - 18, 120, 36);
     ctx.lineWidth = 3;
     ctx.strokeStyle = "rgba(28,27,51,.35)";
-    ctx.strokeRect(cx - 60, y - 18, 120, 36);
+    ctx.strokeRect(mcx - 60, mainY - 18, 120, 36);
     timeCol = "rgba(28,27,51,.7)";
   } else {
     const fill = mine ? YELLOW : "#fff";
-    const r = Math.min(56, it.h / 2);
-    box(ctx, bx, y, it.w, it.h, fill, [r, r, r, r], 8, 6);
-    const yb = y + it.h;
-    const x1 = mine ? bx + it.w - 96 : bx + 40;
-    const x2 = mine ? bx + it.w - 40 : bx + 96;
+    const r = Math.min(56, it.mh / 2);
+    box(ctx, mainX, mainY, it.mw, it.mh, fill, [r, r, r, r], 8, 6);
+    const yb = mainY + it.mh;
+    const x1 = mine ? mainX + it.mw - 96 : mainX + 40;
+    const x2 = mine ? mainX + it.mw - 40 : mainX + 96;
     ctx.beginPath(); // ekor balon
     ctx.moveTo(x1, yb - 6);
-    ctx.lineTo(mine ? bx + it.w - 28 : bx + 28, yb + 32);
+    ctx.lineTo(mine ? mainX + it.mw - 28 : mainX + 28, yb + 32);
     ctx.lineTo(x2, yb - 6);
     ctx.closePath();
     ctx.fillStyle = fill;
@@ -376,11 +491,11 @@ function drawItem(ctx: Ctx, theme: ShareTheme, it: Item, i: number, bx: number, 
   ctx.font = `500 40px ${FONT}`;
   ctx.fillStyle = textCol;
   ctx.textAlign = "left";
-  it.lines.forEach((line, k) => ctx.fillText(line, bx + PAD_X, y + PAD_TOP + k * LINE_H + 40));
+  it.lines.forEach((line, k) => ctx.fillText(line, mainX + PAD_X, mainY + PAD_TOP + k * LINE_H + 40));
   ctx.font = `600 26px ${FONT}`;
   ctx.fillStyle = timeCol;
   ctx.textAlign = "right";
-  ctx.fillText(clock(it.m.created_at), bx + it.w - PAD_X, y + it.h - PAD_BOTTOM - 2);
+  ctx.fillText(clock(it.m.created_at), mainX + it.mw - PAD_X, mainY + it.mh - PAD_BOTTOM - 2);
   ctx.textAlign = "left";
   ctx.restore();
 }

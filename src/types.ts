@@ -43,6 +43,14 @@ export interface Message {
   body: string;
   created_at: string;
   mine: boolean;
+  reply?: ReplyRef | null;
+}
+
+/** Cuplikan pesan yang dibalas (id, isi singkat, apakah milik saya). */
+export interface ReplyRef {
+  id: number;
+  body: string;
+  mine: boolean;
 }
 
 export type ReactKind = "heart" | "laugh" | "wow" | "like";

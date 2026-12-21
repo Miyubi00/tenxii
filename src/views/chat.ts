@@ -6,8 +6,8 @@ import { maybeAskPush } from "../push";
 import { setRealtimeHandler } from "../realtime";
 import { openShareSheet } from "../share";
 import { state, store, views } from "../state";
-import { TOUR_KEYS, startTour, tourOnce, type TourStep } from "../tour";
-import type { ConvKind, Message, ReactKind, ReactionRow, Thread } from "../types";
+import { TOUR_KEYS, isTourOpen, startTour, tourOnce, type TourStep } from "../tour";
+import type { ConvKind, Message, ReactKind, ReactionRow, ReplyRef, Thread } from "../types";
 
 /** Tur singkat saat pertama kali membuka chat; isi kolom balas menyesuaikan jenis percakapan. */
 function chatTour(kind: ConvKind): TourStep[] {
@@ -46,19 +46,41 @@ const REACT_TOUR: TourStep[] = [
   },
 ];
 
+/** Tur cara membalas pesan tertentu: geser di HP, klik panah di desktop, lalu cek kutipannya. */
+const REPLY_TOUR: TourStep[] = [
+  {
+    icon: "reply",
+    target: '[data-tour="chat-bubble"]',
+    title: "Balas pesan tertentu",
+    body: "Di HP, geser gelembung lawan ke kanan atau gelembungmu ke kiri sampai bergetar, lalu lepas. Di desktop, klik gelembung lalu tekan tombol panah balas. Bisa juga lewat tombol panah di menu gelembung.",
+  },
+  {
+    icon: "chat",
+    target: '[data-tour="chat-compose"]',
+    title: "Cek pratinjau balasan",
+    body: "Pesan yang dibalas muncul sebagai pratinjau di atas kolom ketik. Tekan ✕ atau Esc buat batal, lalu tulis dan kirim balasan seperti biasa.",
+  },
+  {
+    icon: "reply",
+    target: '[data-tour="chat-bubble"]',
+    title: "Ketuk kutipan buat lompat",
+    body: "Balasan tampil dengan label dan bubble kutipan terpisah di atas bubble utama. Ketuk kutipan buat lompat ke pesan aslinya. Kutipan ini juga ikut tergambar saat obrolan dibagikan ke story.",
+  },
+];
+
 /** Tur cara membuat gambar story; muncul saat pertama kali masuk mode pilih pesan. */
 const SELECT_TOUR: TourStep[] = [
   {
     icon: "chat",
     target: ".selecting .bubble.sel",
     title: "Sentuh pesan buat milih",
-    body: "Pesan yang kelihatan di layar sudah terpilih otomatis. Sentuh gelembung chat buat nambah atau ngelepas. Scroll dulu kalau bagian yang kamu mau belum kelihatan.",
+    body: "Pesan yang kelihatan di layar sudah terpilih otomatis. Sentuh gelembung chat buat nambah atau ngelepas. Kalau pesannya punya balasan, kutipannya ikut terbawa ke gambar. Scroll dulu kalau bagian yang kamu mau belum kelihatan.",
   },
   {
     icon: "share",
     target: ".selbar",
     title: "Terus buat gambar",
-    body: "Tekan Buat gambar. Semua pesan yang kamu pilih jadi satu gambar; kalau banyak, ukurannya otomatis dikecilkan. Mau tetap rahasia? Centang Sembunyikan nama di pratinjau.",
+    body: "Tekan Buat gambar. Semua pesan yang kamu pilih jadi satu gambar; kalau banyak, ukurannya otomatis dikecilkan. Di pratinjau, pilih tema Sticker, Catatan, atau Komik, lalu centang Tanpa nama atau Tanpa kelas kalau perlu.",
   },
   {
     icon: "send",
@@ -87,6 +109,7 @@ interface Pending {
   failTx: HTMLElement;
   again: HTMLElement; // tombol ulang di samping gelembung
   at: number; // waktu dibuat (ms), dipakai outbox
+  reply: ReplyRef | null; // pesan yang dibalas
   baseId: number; // id pesan terakhir saat dibuat, untuk mengecek apakah ternyata sudah masuk
   tried: boolean;
   failed: boolean;
@@ -96,6 +119,17 @@ interface Rx {
   mine: ReactKind | null;
   theirs: ReactKind | null;
 }
+
+const SWIPE_AT = 46; // jarak geser (px) yang dianggap "jadi membalas"
+const SWIPE_MAX = 60;
+const snip = (s: string): string => (s.length > 140 ? s.slice(0, 140) : s);
+const buzz = (ms: number): void => {
+  try {
+    navigator.vibrate?.(ms);
+  } catch {
+    /* tidak didukung (mis. iOS): indikator visual tetap jalan */
+  }
+};
 
 const reduceMotion = (): boolean => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -156,6 +190,11 @@ export async function viewChat(convId: string): Promise<void> {
   const rxBusy = new Set<number>();
   let picker: HTMLElement | null = null;
   let pickerFor = 0;
+  let placePicker: (() => void) | null = null;
+  let viewportChangedAt = 0;
+  // balas pesan
+  let replyTo: ReplyRef | null = null;
+  let swipedAt = 0;
 
   const msgs = h("div", { class: "msgs" });
   const skel = skeletonBubbles();
@@ -211,11 +250,28 @@ export async function viewChat(convId: string): Promise<void> {
   });
   // Di desktop: Enter kirim, Shift+Enter baris baru. Di HP Enter tetap baris baru.
   ta.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && replyTo) {
+      e.preventDefault();
+      return clearReply();
+    }
     if (e.key === "Enter" && !e.shiftKey && window.matchMedia("(hover:hover)").matches) {
       e.preventDefault();
       if (!e.repeat) composer.requestSubmit(); // tahan Enter tidak boleh mengirim berulang
     }
   });
+
+  const rbLabel = h("b", null);
+  const rbText = h("span", null);
+  const replybar = h(
+    "div",
+    { class: "replybar hidden", role: "region", "aria-label": "Membalas pesan" },
+    h("div", { class: "rb-in" }, rbLabel, rbText),
+    h(
+      "button",
+      { class: "iconbtn rb-x", type: "button", "aria-label": "Batalkan balasan", title: "Batalkan balasan", onclick: () => clearReply() },
+      icon("x"),
+    ),
+  );
 
   const selInfo = h("b", { class: "sel-info", "aria-live": "polite" }, "Pilih pesan");
   const makeBtn = btn("Buat gambar", {
@@ -247,8 +303,42 @@ export async function viewChat(convId: string): Promise<void> {
     newLabel,
   );
   const msgwrap = h("div", { class: "msgwrap" }, msgs, newBtn);
-  const chatEl = h("div", { class: "chat" }, top, msgwrap, composer, selbar);
+  const chatEl = h("div", { class: "chat" }, top, msgwrap, replybar, composer, selbar);
   mount(chatEl);
+
+  // Ikuti visual viewport: saat keyboard HP naik, chat menyusut ke area yang terlihat
+  // (header tetap di atas, kolom ketik tepat di atas keyboard) tanpa menggeser halaman.
+  const wideMQ = window.matchMedia("(min-width: 640px)");
+  const vv = window.visualViewport;
+  function stopViewport(): void {
+    vv?.removeEventListener("resize", syncViewport);
+    vv?.removeEventListener("scroll", syncViewport);
+    window.removeEventListener("resize", syncViewport);
+    wideMQ.removeEventListener?.("change", syncViewport);
+  }
+  function syncViewport(): void {
+    if (!chatEl.isConnected) {
+      stopViewport();
+      return;
+    }
+    const pad = wideMQ.matches ? 10 : 0;
+    const h = vv?.height ?? window.innerHeight;
+    const top = (vv?.offsetTop ?? 0) + pad + "px";
+    const height = Math.max(0, h - pad * 2) + "px";
+    if (chatEl.style.top === top && chatEl.style.height === height) {
+      placePicker?.();
+      return;
+    }
+    chatEl.style.top = top;
+    chatEl.style.height = height;
+    viewportChangedAt = Date.now();
+    placePicker?.();
+  }
+  syncViewport();
+  vv?.addEventListener("resize", syncViewport);
+  vv?.addEventListener("scroll", syncViewport);
+  window.addEventListener("resize", syncViewport);
+  wideMQ.addEventListener?.("change", syncViewport);
 
   // draf ketikan yang tersimpan dari kunjungan sebelumnya
   ta.value = loadDraft(convId);
@@ -258,7 +348,9 @@ export async function viewChat(convId: string): Promise<void> {
   msgs.addEventListener(
     "scroll",
     () => {
-      closePicker();
+      // Perubahan tinggi chat (mis. keyboard turun) bisa membuat scrollTop mentok ulang;
+      // itu bukan gulir pengguna, jadi picker reaksi jangan ikut ditutup.
+      if (Date.now() - viewportChangedAt > 300) closePicker();
       if (unseen > 0 && nearBottom()) {
         unseen = 0;
         syncUnseen();
@@ -266,6 +358,17 @@ export async function viewChat(convId: string): Promise<void> {
     },
     { passive: true },
   );
+  msgs.addEventListener("touchmove", () => closePicker(), { passive: true });
+  msgs.addEventListener("wheel", () => closePicker(), { passive: true });
+
+  // Di HP, ketukan pada gelembung/picker jangan sampai memindahkan fokus dari kolom ketik
+  // (kalau fokus pindah, keyboard turun dan picker ikut goyah). Klik tetap jalan.
+  let touchTap = false;
+  chatEl.addEventListener("pointerdown", (e) => { touchTap = e.pointerType !== "mouse"; }, true);
+  chatEl.addEventListener("mousedown", (e) => {
+    if (!touchTap) return;
+    if ((e.target as HTMLElement).closest(".bubble, .rxpick")) e.preventDefault();
+  });
 
   // ---------- kirim pesan ----------
   function autosize(): void {
@@ -296,7 +399,8 @@ export async function viewChat(convId: string): Promise<void> {
     if (!text || text.length > 1000) return;
     // Anti-spam: satu pesan dalam perjalanan pada satu waktu (penting saat koneksi lag).
     if (sending || Date.now() - lastSendAt < 400) return;
-    const p = addPending(text);
+    const p = addPending(text, Date.now(), replyTo);
+    clearReply();
     ta.value = "";
     clearDraft(convId);
     autosize();
@@ -305,9 +409,13 @@ export async function viewChat(convId: string): Promise<void> {
     void deliver(p);
   }
 
-  function addPending(text: string, at = Date.now()): Pending {
+  function addPending(text: string, at = Date.now(), reply: ReplyRef | null = null): Pending {
     const st = h("span", { class: "pst" }, "Mengirim…");
-    const el = h("div", { class: "bubble mine pending" }, text, h("div", { class: "time" }, clock(new Date(at).toISOString()), st));
+    const el = h(
+      "div",
+      { class: "bubble mine pending" + (reply ? " hasreply" : "") },
+      ...bubbleInner(text, h("div", { class: "time" }, clock(new Date(at).toISOString()), st), reply, true),
+    );
     const again = h(
       "button",
       { class: "pact hidden", type: "button", "aria-label": "Kirim ulang pesan", title: "Kirim ulang" },
@@ -317,7 +425,7 @@ export async function viewChat(convId: string): Promise<void> {
     const failDel = h("button", { class: "pfail-del", type: "button" }, "Hapus");
     const fail = h("div", { class: "pfail hidden", role: "alert" }, failTx, failDel);
     const wrap = h("div", { class: "pwrap" }, again, el, fail);
-    const p: Pending = { text, el, wrap, st, fail, failTx, again, at, baseId: lastId, tried: false, failed: false };
+    const p: Pending = { text, el, wrap, st, fail, failTx, again, at, reply, baseId: lastId, tried: false, failed: false };
     again.addEventListener("click", () => retry(p));
     failDel.addEventListener("click", () => discard(p));
     pendings.add(p);
@@ -350,7 +458,7 @@ export async function viewChat(convId: string): Promise<void> {
 
   /** Simpan semua pesan yang belum pasti terkirim, supaya selamat dari muat ulang halaman. */
   function syncOutbox(): void {
-    saveOutbox(convId, [...pendings].map((p) => ({ t: p.text, at: p.at })));
+    saveOutbox(convId, [...pendings].map((p) => (p.reply ? { t: p.text, at: p.at, r: p.reply.id } : { t: p.text, at: p.at })));
   }
 
   /** Pulihkan pesan yang belum sempat terkirim sebelum halaman dimuat ulang. */
@@ -358,7 +466,8 @@ export async function viewChat(convId: string): Promise<void> {
     for (const o of loadOutbox(convId)) {
       // sudah ternyata masuk ke server? jangan ditampilkan lagi
       if (all.some((m) => m.mine && m.body === o.t && Date.parse(m.created_at) >= o.at - 5000)) continue;
-      const p = addPending(o.t, o.at);
+      const rm = o.r ? all.find((m) => m.id === o.r) : undefined;
+      const p = addPending(o.t, o.at, rm ? { id: rm.id, body: snip(rm.body), mine: rm.mine } : null);
       p.tried = true; // percobaan berikutnya mengecek dulu supaya tidak dobel
       setPendingState(p, "failed", "Belum terkirim sebelum halaman dimuat ulang.");
     }
@@ -384,7 +493,7 @@ export async function viewChat(convId: string): Promise<void> {
         if (landed(p)) return settle(p);
       }
       p.tried = true;
-      await withTimeout(call("app_post", { p_conv: convId, p_body: p.text }), 20000);
+      await withTimeout(call("app_post", { p_conv: convId, p_body: p.text, p_reply_to: p.reply?.id ?? null }), 20000);
       await load().catch(() => undefined);
       settle(p);
       if (!askedPush) {
@@ -412,6 +521,7 @@ export async function viewChat(convId: string): Promise<void> {
     syncOutbox();
     if (!ta.value.trim()) {
       ta.value = p.text; // kembalikan ke kolom ketik supaya bisa diedit
+      if (p.reply && !replyTo) setReply(p.reply, false);
       saveDraft(convId, ta.value);
       autosize();
     }
@@ -477,6 +587,7 @@ export async function viewChat(convId: string): Promise<void> {
   }
   const onLeave = (): void => {
     closePicker();
+    stopViewport();
     window.clearTimeout(reloadTimer);
     reloadTimer = undefined;
     window.removeEventListener("hashchange", onLeave);
@@ -556,6 +667,9 @@ export async function viewChat(convId: string): Promise<void> {
     for (const el of bubbles.values()) unmark(el);
   }
   msgs.addEventListener("click", (e) => {
+    if (Date.now() - swipedAt < 350) return; // lepas jari setelah geser bukan ketukan
+    const q = (e.target as HTMLElement).closest<HTMLElement>(".rquote");
+    if (q?.dataset.reply && !selecting) return jumpTo(Number(q.dataset.reply));
     const el = (e.target as HTMLElement).closest<HTMLElement>(".bubble");
     if (!el?.dataset.id) return; // gelembung "mengirim" belum punya id
     const id = Number(el.dataset.id);
@@ -566,6 +680,11 @@ export async function viewChat(convId: string): Promise<void> {
   });
   msgs.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" && e.key !== " ") return;
+    const q = (e.target as HTMLElement).closest<HTMLElement>(".rquote");
+    if (q?.dataset.reply && !selecting) {
+      e.preventDefault();
+      return jumpTo(Number(q.dataset.reply));
+    }
     const el = (e.target as HTMLElement).closest<HTMLElement>(".bubble");
     if (!el?.dataset.id) return;
     e.preventDefault();
@@ -573,6 +692,162 @@ export async function viewChat(convId: string): Promise<void> {
     if (selecting) toggle(id);
     else if (picker && pickerFor === id) closePicker();
     else openPicker(el, id);
+  });
+
+  // ---------- balas pesan ----------
+  /** Isi gelembung: kalau ini balasan, ada label + kutipan kecil di atas gelembung (seperti DM Instagram). */
+  function bubbleInner(text: string, time: HTMLElement, r: ReplyRef | null | undefined, mineMsg: boolean): (HTMLElement | string)[] {
+    const core = h("div", { class: "bcore" }, text, time);
+    if (!r) return [core];
+    const who = meta?.title ?? "pesan";
+    const label = mineMsg
+      ? r.mine ? "Kamu membalas dirimu sendiri" : "Kamu membalas " + who
+      : r.mine ? "Membalas kamu" : "Membalas dirinya sendiri";
+    return [
+      h("div", { class: "rlabel" }, label),
+      h(
+        "div",
+        {
+          class: "rquote " + (r.mine ? "qm" : "qt"),
+          role: "button",
+          tabindex: "0",
+          "data-reply": String(r.id),
+          "aria-label": "Lihat pesan yang dibalas",
+        },
+        h("div", { class: "rq-b" }, h("div", { class: "rq-tx" }, r.body)),
+        h("i", { class: "rq-bar", "aria-hidden": "true" }),
+      ),
+      core,
+    ];
+  }
+
+  function setReply(r: ReplyRef, focus = true): void {
+    const wasNear = nearBottom();
+    replyTo = r;
+    rbLabel.textContent = r.mine ? "Membalas dirimu" : "Membalas " + (meta?.title ?? "pesan");
+    rbText.textContent = r.body;
+    replybar.classList.toggle("mine", r.mine);
+    replybar.classList.remove("hidden");
+    if (focus) ta.focus();
+    if (wasNear) toBottom(false);
+  }
+
+  function clearReply(): void {
+    if (!replyTo) return;
+    const wasNear = nearBottom();
+    replyTo = null;
+    replybar.classList.add("hidden");
+    if (wasNear) toBottom(false);
+  }
+
+  function replyToId(id: number): void {
+    const m = all.find((x) => x.id === id);
+    if (m) setReply({ id: m.id, body: snip(m.body), mine: m.mine });
+  }
+
+  function jumpTo(id: number): void {
+    const el = bubbles.get(id);
+    if (!el) return void toast("Pesan asli belum dimuat");
+    closePicker();
+    el.scrollIntoView({ block: "center", behavior: reduceMotion() ? "auto" : "smooth" });
+    el.classList.remove("flash");
+    void el.offsetWidth; // mulai ulang animasi
+    el.classList.add("flash");
+    window.setTimeout(() => el.classList.remove("flash"), 1300);
+  }
+
+  // Geser gelembung ke kanan buat membalas (hanya sentuhan; mouse memakai tombol "Balas").
+  interface Drag {
+    el: HTMLElement;
+    id: number;
+    pid: number;
+    x0: number;
+    y0: number;
+    on: boolean;
+    armed: boolean;
+    ic: HTMLElement | null;
+    dir: 1 | -1; // 1 = geser ke kanan (pesan lawan), -1 = ke kiri (pesan sendiri)
+  }
+  let drag: Drag | null = null;
+
+  const rubber = (dx: number): number =>
+    dx <= SWIPE_AT ? dx : Math.min(SWIPE_MAX, SWIPE_AT + (dx - SWIPE_AT) * 0.25);
+
+  function dragEnd(commit: boolean): void {
+    const d = drag;
+    drag = null;
+    if (!d) return;
+    if (!d.on) return;
+    swipedAt = Date.now();
+    const { el, ic } = d;
+    if (commit && d.armed) replyToId(d.id);
+    el.style.transition = reduceMotion() ? "none" : "transform .22s cubic-bezier(.2,.9,.3,1.15)";
+    el.style.transform = "";
+    if (ic) {
+      ic.style.transition = "opacity .15s";
+      ic.style.opacity = "0";
+    }
+    window.setTimeout(() => {
+      el.style.transition = "";
+      el.style.willChange = "";
+      el.classList.remove("dragging");
+      ic?.remove();
+    }, 240);
+  }
+
+  msgs.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse" || !e.isPrimary || selecting) return;
+    const el = (e.target as HTMLElement).closest<HTMLElement>(".bubble[data-id]");
+    if (!el) return;
+    dragEnd(false);
+    drag = { el, id: Number(el.dataset.id), pid: e.pointerId, x0: e.clientX, y0: e.clientY, on: false, armed: false, ic: null, dir: el.classList.contains("mine") ? -1 : 1 };
+  });
+  msgs.addEventListener("pointermove", (e) => {
+    const d = drag;
+    if (!d || e.pointerId !== d.pid) return;
+    const dx = (e.clientX - d.x0) * d.dir; // positif = searah geser yang benar
+    const dy = e.clientY - d.y0;
+    if (!d.on) {
+      if (Math.abs(dy) > 10 || dx < -10) {
+        drag = null; // menggulir ke atas/bawah atau ke kiri: bukan balasan
+        return;
+      }
+      if (dx > 10 && dx > Math.abs(dy) * 1.2) {
+        d.on = true;
+        closePicker();
+        d.el.classList.add("dragging");
+        d.el.style.willChange = "transform";
+        d.ic = h("span", { class: "swipe-ic " + (d.dir === 1 ? "sl" : "sr"), "aria-hidden": "true" }, icon("reply"));
+        d.el.append(d.ic);
+        try {
+          msgs.setPointerCapture(e.pointerId);
+        } catch {
+          /* abaikan */
+        }
+      } else return;
+    }
+    const tx = rubber(Math.max(0, dx));
+    d.el.style.transform = `translateX(${tx * d.dir}px)`;
+    if (d.ic) {
+      const pr = Math.min(1, tx / SWIPE_AT);
+      d.ic.style.opacity = String(Math.min(1, pr * 1.4));
+      d.ic.style.transform = `translateX(${(-d.dir * (tx + 32)) / 2}px) scale(${0.5 + 0.5 * pr})`;
+    }
+    if (!d.armed && dx >= SWIPE_AT) {
+      d.armed = true;
+      d.ic?.classList.add("armed");
+      buzz(14);
+    } else if (d.armed && dx < SWIPE_AT - 8) {
+      d.armed = false; // digeser balik: batal
+      d.ic?.classList.remove("armed");
+      buzz(6);
+    }
+  });
+  msgs.addEventListener("pointerup", (e) => {
+    if (drag && e.pointerId === drag.pid) dragEnd(true);
+  });
+  msgs.addEventListener("pointercancel", (e) => {
+    if (drag && e.pointerId === drag.pid) dragEnd(false);
   });
 
   // ---------- reaksi emoji ----------
@@ -600,7 +875,8 @@ export async function viewChat(convId: string): Promise<void> {
         said.push("kamu: " + KIND_LABEL[mine]);
       }
     }
-    el.append(h("div", { class: "rx", role: "img", "aria-label": "Reaksi, " + said.join("; ") }, ...parts));
+    const host = el.classList.contains("hasreply") ? el.querySelector<HTMLElement>(".bcore") ?? el : el;
+    host.append(h("div", { class: "rx", role: "img", "aria-label": "Reaksi, " + said.join("; ") }, ...parts));
   }
 
   function setMine(id: number, k: ReactKind | null): void {
@@ -666,6 +942,7 @@ export async function viewChat(convId: string): Promise<void> {
     picker.remove();
     picker = null;
     pickerFor = 0;
+    placePicker = null;
     document.removeEventListener("pointerdown", onPickerDown, true);
     document.removeEventListener("keydown", onPickerKey, true);
   }
@@ -693,22 +970,43 @@ export async function viewChat(convId: string): Promise<void> {
           EMOJI[k],
         ),
       ),
+      h(
+        "button",
+        {
+          class: "rxbtn rxreply",
+          type: "button",
+          role: "menuitem",
+          "aria-label": "Balas pesan",
+          title: "Balas",
+          onclick: (e: Event) => {
+            e.stopPropagation();
+            closePicker();
+            replyToId(id);
+          },
+        },
+        icon("reply"),
+      ),
     );
     chatEl.append(pk);
     picker = pk;
     pickerFor = id;
 
-    const r = el.getBoundingClientRect();
-    const mr = msgs.getBoundingClientRect();
-    const pw = pk.offsetWidth;
-    const ph = pk.offsetHeight;
-    let left = el.classList.contains("mine") ? r.right - pw : r.left;
-    left = Math.max(8, Math.min(left, window.innerWidth - pw - 8));
-    let topPos = r.top - ph - 8;
-    if (topPos < mr.top + 4) topPos = r.bottom + 8;
-    topPos = Math.max(mr.top + 4, Math.min(topPos, mr.bottom - ph - 4));
-    pk.style.left = left + "px";
-    pk.style.top = topPos + "px";
+    placePicker = (): void => {
+      if (!el.isConnected) return void closePicker();
+      const anchor = el.classList.contains("hasreply") ? el.querySelector<HTMLElement>(".bcore") ?? el : el;
+      const r = anchor.getBoundingClientRect();
+      const mr = msgs.getBoundingClientRect();
+      const pw = pk.offsetWidth;
+      const ph = pk.offsetHeight;
+      let left = el.classList.contains("mine") ? r.right - pw : r.left;
+      left = Math.max(8, Math.min(left, window.innerWidth - pw - 8));
+      let topPos = r.top - ph - 8;
+      if (topPos < mr.top + 4) topPos = r.bottom + 8;
+      topPos = Math.max(mr.top + 4, Math.min(topPos, mr.bottom - ph - 4));
+      pk.style.left = left + "px";
+      pk.style.top = topPos + "px";
+    };
+    placePicker();
 
     document.addEventListener("pointerdown", onPickerDown, true);
     document.addEventListener("keydown", onPickerKey, true);
@@ -717,9 +1015,8 @@ export async function viewChat(convId: string): Promise<void> {
   function bubble(m: Message): HTMLElement {
     const el = h(
       "div",
-      { class: "bubble " + (m.mine ? "mine" : "theirs"), "data-id": String(m.id) },
-      m.body,
-      h("div", { class: "time" }, clock(m.created_at)),
+      { class: "bubble " + (m.mine ? "mine" : "theirs") + (m.reply ? " hasreply" : ""), "data-id": String(m.id) },
+      ...bubbleInner(m.body, h("div", { class: "time" }, clock(m.created_at)), m.reply ?? null, m.mine),
     );
     bubbles.set(m.id, el);
     if (selecting) mark(el, m.id);
@@ -802,6 +1099,36 @@ export async function viewChat(convId: string): Promise<void> {
     }
   }
 
+  function maybeTour(): void {
+    const kind = (meta as { kind: ConvKind } | null)?.kind;
+    if (!kind || state.view !== "chat" || state.convId !== convId) return;
+    if (
+      store.get(TOUR_KEYS.chat) === "1" &&
+      store.get(TOUR_KEYS.react) === "1" &&
+      store.get(TOUR_KEYS.reply) === "1"
+    )
+      return;
+    if (isTourOpen()) return;
+    const lastBubble = [...msgs.querySelectorAll<HTMLElement>(".bubble[data-id]")].pop();
+    if (lastBubble) {
+      for (const old of msgs.querySelectorAll('[data-tour="chat-bubble"]')) old.removeAttribute("data-tour");
+      lastBubble.setAttribute("data-tour", "chat-bubble");
+    }
+    if (store.get(TOUR_KEYS.chat) !== "1") {
+      // pengguna baru: satu tur lengkap, sudah termasuk reaksi
+      if (lastBubble) {
+        store.set(TOUR_KEYS.react, "1");
+        store.set(TOUR_KEYS.reply, "1");
+      }
+      tourOnce(TOUR_KEYS.chat, lastBubble ? [...chatTour(kind), ...REACT_TOUR, ...REPLY_TOUR] : chatTour(kind));
+    } else if (lastBubble) {
+      if (store.get(TOUR_KEYS.react) !== "1") {
+        store.set(TOUR_KEYS.reply, "1");
+        tourOnce(TOUR_KEYS.react, [...REACT_TOUR, ...REPLY_TOUR]);
+      } else tourOnce(TOUR_KEYS.reply, REPLY_TOUR);
+    }
+  }
+
   /** true bila ada pesan baru atau status baca berubah. */
   async function doLoad(): Promise<boolean> {
     const favSeqAtStart = favSeq;
@@ -826,17 +1153,7 @@ export async function viewChat(convId: string): Promise<void> {
     if (first) {
       first = false;
       skel.remove();
-      msgs.append(
-        h(
-          "div",
-          { class: "hint" },
-          icon("eyeOff"),
-          h("span", null, d.conv.kind === "in"
-            ? "Balasanmu tidak anonim. Pengirim tahu itu kamu."
-            : "Kamu tetap anonim."),
-        ),
-        olderBtn,
-      );
+      msgs.append(olderBtn);
     }
     if (typeof d.has_more === "boolean") {
       hasMore = d.has_more;
@@ -873,25 +1190,15 @@ export async function viewChat(convId: string): Promise<void> {
     }
     const receiptChanged = paintReceipts();
     if (stick || ((receiptChanged || rxIds.length > 0) && nearBottomAtStart)) toBottom(!initial);
+    if (!initial) maybeTour();
     return changed;
   }
 
   try {
     await load();
-    const kind = (meta as { kind: ConvKind } | null)?.kind;
     if (state.view === "chat" && state.convId === convId) {
       restoreOutbox();
-      if (kind) {
-        const lastBubble = [...msgs.querySelectorAll<HTMLElement>(".bubble[data-id]")].pop();
-        lastBubble?.setAttribute("data-tour", "chat-bubble");
-        if (store.get(TOUR_KEYS.chat) !== "1") {
-          // pengguna baru: satu tur lengkap, sudah termasuk reaksi
-          if (lastBubble) store.set(TOUR_KEYS.react, "1");
-          tourOnce(TOUR_KEYS.chat, lastBubble ? [...chatTour(kind), ...REACT_TOUR] : chatTour(kind));
-        } else if (lastBubble) {
-          tourOnce(TOUR_KEYS.react, REACT_TOUR);
-        }
-      }
+      maybeTour();
     }
   } catch (e) {
     toast(errMsg(e), "bad");

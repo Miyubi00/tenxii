@@ -46,6 +46,7 @@ const OUT_PREFIX = PREFIX + "out_";
 export interface OutboxItem {
   t: string;
   at: number;
+  r?: number; // id pesan yang dibalas (opsional)
 }
 
 export function loadOutbox(key: string): OutboxItem[] {
@@ -55,9 +56,11 @@ export function loadOutbox(key: string): OutboxItem[] {
     const a = JSON.parse(raw) as unknown;
     if (!Array.isArray(a)) throw new Error("bukan array");
     const out: OutboxItem[] = [];
-    for (const o of a as { t?: unknown; at?: unknown }[]) {
+    for (const o of a as { t?: unknown; at?: unknown; r?: unknown }[]) {
       if (typeof o?.t === "string" && typeof o.at === "number" && Date.now() - o.at < TTL_MS && o.t.trim()) {
-        out.push({ t: o.t.slice(0, 1000), at: o.at });
+        const item: OutboxItem = { t: o.t.slice(0, 1000), at: o.at };
+        if (typeof o.r === "number" && Number.isFinite(o.r)) item.r = o.r;
+        out.push(item);
       }
     }
     return out.slice(0, 20);

@@ -124,6 +124,10 @@ create index if not exists messages_conv_idx on public.messages(conversation_id,
 create index if not exists messages_author_idx on public.messages(author_id, created_at);
 create index if not exists messages_unread_idx on public.messages(conversation_id) where read_at is null;
 
+-- Balasan (reply) ke pesan lain di percakapan yang sama. Dikosongkan otomatis bila pesan asal terhapus.
+alter table public.messages add column if not exists reply_to bigint references public.messages(id) on delete set null;
+create index if not exists messages_reply_idx on public.messages(reply_to) where reply_to is not null;
+
 -- Reaksi emoji: satu reaksi per siswa per pesan (heart, laugh, wow, like).
 -- Identitas siswa TIDAK PERNAH dikirim ke klien; klien hanya tahu "reaksi saya" dan "reaksi lawan bicara".
 create table if not exists public.message_reactions (
@@ -780,7 +784,18 @@ begin
   return json_build_object('conversation_id', c.id);
 end $$;
 
-create or replace function public.app_post(p_token uuid, p_conv uuid, p_body text)
+-- Ringkasan pesan yang dibalas (dipotong 140 karakter). mine = pesan itu milik saya.
+-- Hanya "mine / bukan", tidak pernah identitas penulis.
+create or replace function public._reply_ref(p_id bigint, p_me uuid)
+returns json language sql stable security definer
+set search_path = public, extensions as $$
+  select json_build_object('id', r.id, 'body', left(r.body, 140), 'mine', (r.author_id = p_me))
+    from messages r where r.id = p_id
+$$;
+
+-- Versi lama (3 argumen) diganti versi dengan p_reply_to opsional.
+drop function if exists public.app_post(uuid, uuid, text);
+create or replace function public.app_post(p_token uuid, p_conv uuid, p_body text, p_reply_to bigint default null)
 returns json language plpgsql security definer
 set search_path = public, extensions as $$
 declare
@@ -796,9 +811,16 @@ begin
    where id = p_conv and (sender_id = me or recipient_id = me);
   if not found then raise exception 'PERCAKAPAN_TIDAK_ADA'; end if;
 
+  -- balasan hanya boleh ke pesan di percakapan yang sama
+  if p_reply_to is not null
+     and not exists (select 1 from messages where id = p_reply_to and conversation_id = c.id) then
+    raise exception 'PESAN_TIDAK_ADA';
+  end if;
+
   perform _check_rate(me);
 
-  insert into messages(conversation_id, author_id, body) values (c.id, me, v_body);
+  insert into messages(conversation_id, author_id, body, reply_to)
+  values (c.id, me, v_body, p_reply_to);
   update conversations set last_message_at = now() where id = c.id;
 
   return json_build_object('ok', true);
@@ -871,7 +893,7 @@ begin
 
   if p_before is not null and p_before > 0 then
     with raw as (
-      select m.id, m.body, m.created_at, (m.author_id = me) as mine,
+      select m.id, m.body, m.created_at, (m.author_id = me) as mine, m.reply_to,
              row_number() over (order by m.id desc) as rn
         from messages m
        where m.conversation_id = c.id and m.id < p_before
@@ -879,13 +901,13 @@ begin
        limit 51
     )
     select count(*),
-           coalesce(json_agg(json_build_object('id', r.id, 'body', r.body, 'created_at', r.created_at, 'mine', r.mine) order by r.id) filter (where r.rn <= 50), '[]'::json)
+           coalesce(json_agg(json_build_object('id', r.id, 'body', r.body, 'created_at', r.created_at, 'mine', r.mine, 'reply', _reply_ref(r.reply_to, me)) order by r.id) filter (where r.rn <= 50), '[]'::json)
       into v_count, v_msgs
       from raw r;
     v_has_more := v_count > 50;
   elsif coalesce(p_after, 0) = 0 then
     with raw as (
-      select m.id, m.body, m.created_at, (m.author_id = me) as mine,
+      select m.id, m.body, m.created_at, (m.author_id = me) as mine, m.reply_to,
              row_number() over (order by m.id desc) as rn
         from messages m
        where m.conversation_id = c.id
@@ -893,7 +915,7 @@ begin
        limit 101
     )
     select count(*),
-           coalesce(json_agg(json_build_object('id', r.id, 'body', r.body, 'created_at', r.created_at, 'mine', r.mine) order by r.id) filter (where r.rn <= 100), '[]'::json)
+           coalesce(json_agg(json_build_object('id', r.id, 'body', r.body, 'created_at', r.created_at, 'mine', r.mine, 'reply', _reply_ref(r.reply_to, me)) order by r.id) filter (where r.rn <= 100), '[]'::json)
       into v_count, v_msgs
       from raw r;
     v_has_more := v_count > 100;
@@ -901,7 +923,7 @@ begin
     select coalesce(json_agg(x order by x.id), '[]'::json)
       into v_msgs
       from (
-        select m.id, m.body, m.created_at, (m.author_id = me) as mine
+        select m.id, m.body, m.created_at, (m.author_id = me) as mine, _reply_ref(m.reply_to, me) as reply
           from messages m
          where m.conversation_id = c.id and m.id > p_after
          order by m.id asc
@@ -1138,6 +1160,7 @@ revoke execute on function public._admin(uuid)                       from public
 revoke execute on function public._gen_pass()                        from public, anon, authenticated;
 revoke execute on function public._validate_pass(text, text)         from public, anon, authenticated;
 revoke execute on function public._check_rate(uuid)                  from public, anon, authenticated;
+revoke execute on function public._reply_ref(bigint, uuid)            from public, anon, authenticated;
 revoke execute on function public.bootstrap_admin(text)              from public, anon, authenticated;
 revoke execute on function public.configure_push(text, text)         from public, anon, authenticated;
 revoke execute on function public._realtime_notify(uuid, text, jsonb) from public, anon, authenticated;
@@ -1157,7 +1180,7 @@ grant execute on function public.reset_peek(text)                       to anon,
 grant execute on function public.reset_apply(text, text, text)          to anon, authenticated;
 grant execute on function public.app_students(uuid)                     to anon, authenticated;
 grant execute on function public.app_start(uuid, uuid, text)            to anon, authenticated;
-grant execute on function public.app_post(uuid, uuid, text)             to anon, authenticated;
+grant execute on function public.app_post(uuid, uuid, text, bigint)     to anon, authenticated;
 grant execute on function public.app_inbox(uuid)                        to anon, authenticated;
 grant execute on function public.app_thread(uuid, uuid, bigint, bigint) to anon, authenticated;
 grant execute on function public.app_favorite(uuid, uuid, boolean)       to anon, authenticated;

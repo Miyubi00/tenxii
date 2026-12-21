@@ -140,3 +140,10 @@ supabase/schema.sql  database (baru + upgrade)
 Setelah mengosongkan / me-reset database, ganti nilai `DATA_EPOCH` di `config.js` (mis. `"2"`, lalu `"3"`, atau `"2026-12-25-a"`) dan deploy ulang.
 Setiap perangkat yang membuka web dengan nomor baru akan otomatis menghapus catatan lokalnya (login, panduan/tour, draf, pesan tertunda) **satu kali saja**, lalu mulai dari awal seperti pengguna baru.
 Kosongkan `DATA_EPOCH` (`""`) kalau fitur ini tidak diperlukan. Tombol **?** di halaman utama tetap bisa dipakai pengguna untuk mengulang panduan sendiri.
+
+
+## Balas pesan tertentu (geser)
+
+Geser gelembung lawan ke kanan, atau gelembung sendiri ke kiri (HP), sampai terasa getar, lepas, lalu tulis balasan. Geser balik sebelum lepas, tombol ✕, atau Esc membatalkan. Di desktop: klik gelembung lalu tombol panah balas. Mengetuk kutipan melompat ke pesan asli.
+
+**Urutan deploy:** jalankan ulang seluruh `supabase/schema.sql` di SQL Editor (menambah kolom `messages.reply_to` dan parameter `p_reply_to` pada `app_post`) SEBELUM mengunggah frontend baru. Klien lama tetap jalan di database baru, tapi klien baru gagal kirim di database lama.

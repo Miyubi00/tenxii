@@ -17,8 +17,9 @@ export const TOUR_KEYS = {
   pushHint: "sk_hint_push_v1",
   admin: "sk_tour_admin_v1",
   chat: "sk_tour_chat_v2",
-  select: "sk_tour_select_v1",
+  select: "sk_tour_select_v2",
   react: "sk_tour_react_v1",
+  reply: "sk_tour_reply_v2",
   pushAsk: "sk_pushask_v1",
 } as const;
 
@@ -32,6 +33,10 @@ let endActive: (() => void) | null = null;
 
 export function endTour(): void {
   endActive?.();
+}
+
+export function isTourOpen(): boolean {
+  return endActive !== null;
 }
 
 export function tourOnce(key: string, steps: TourStep[]): void {
