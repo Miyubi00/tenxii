@@ -1,5 +1,5 @@
 import { call, cfg, errMsg, rpc } from "./api";
-import { btn, h, toast } from "./dom";
+import { btn, h, openSheet, sheetHead, toast } from "./dom";
 import { icon } from "./icons";
 import { state, store } from "./state";
 import { TOUR_KEYS } from "./tour";
@@ -264,30 +264,17 @@ export async function openPushSheet(onChange?: (st: PushState) => void): Promise
   const statusEl = h("p", { class: "muted push-desc" }, "Memeriksa status notifikasi…");
   const pillEl = h("span", { class: "badge" }, "…");
   const actionWrap = h("div", { class: "actions" });
-  const close = (): void => sheet.remove();
-
-  const sheet = h(
-    "div",
-    { class: "sheet", onclick: (e: Event) => { if (e.target === sheet) close(); } },
-    h(
-      "div",
-      { class: "card push-card", role: "dialog", "aria-modal": "true", "aria-label": "Notifikasi pesan" },
-      h(
-        "div",
-        { class: "sheet-head" },
-        h("div", { class: "step-ic push-ic" }, icon("bell")),
-        h(
-          "div",
-          null,
-          h("h3", null, "Notifikasi pesan"),
-          pillEl,
-        ),
-      ),
-      statusEl,
-      actionWrap,
-    ),
+  const m = openSheet({ label: "Notifikasi pesan", cls: "push-card" });
+  m.card.append(
+    sheetHead({
+      title: "Notifikasi pesan",
+      lead: h("div", { class: "step-ic push-ic" }, icon("bell")),
+      subtitle: pillEl,
+      onClose: () => m.close(),
+    }),
+    statusEl,
+    actionWrap,
   );
-  document.body.append(sheet);
 
   const setBtnLoading = (b: HTMLButtonElement, loading: boolean, idleIcon: "bell" | "bellOff", idleText: string, busyText: string): void => {
     b.disabled = loading;
@@ -301,13 +288,12 @@ export async function openPushSheet(onChange?: (st: PushState) => void): Promise
 
   const render = (st: PushState): void => {
     onChange?.(st);
-    const closeBtn = btn("Tutup", { cls: "ghost", onclick: close });
     if (st === "on") {
       pillEl.className = "badge in";
       pillEl.textContent = "Aktif";
       statusEl.textContent =
         "Notifikasi aktif di perangkat ini. Kamu tetap dapat pemberitahuan saat ada pesan baru, meski browser sudah ditutup.";
-      const offBtn = btn("Matikan", { cls: "ghost grow", icon: "bellOff" });
+      const offBtn = btn("Matikan", { cls: "ghost block", icon: "bellOff" });
       offBtn.addEventListener("click", async () => {
         setBtnLoading(offBtn, true, "bellOff", "Matikan", "Mematikan…");
         try {
@@ -319,7 +305,7 @@ export async function openPushSheet(onChange?: (st: PushState) => void): Promise
           setBtnLoading(offBtn, false, "bellOff", "Matikan", "Mematikan…");
         }
       });
-      actionWrap.replaceChildren(offBtn, btn("Selesai", { cls: "mint", onclick: close }));
+      actionWrap.replaceChildren(offBtn);
       return;
     }
 
@@ -328,7 +314,7 @@ export async function openPushSheet(onChange?: (st: PushState) => void): Promise
       pillEl.textContent = "Nonaktif";
       statusEl.textContent =
         "Aktifkan supaya ada notifikasi langsung saat pesan masuk, termasuk waktu tab atau browser ditutup.";
-      const onBtn = btn("Aktifkan notifikasi", { cls: "pink grow", icon: "bell" });
+      const onBtn = btn("Aktifkan notifikasi", { cls: "pink block", icon: "bell" });
       onBtn.addEventListener("click", async () => {
         setBtnLoading(onBtn, true, "bell", "Aktifkan notifikasi", "Mengaktifkan…");
         try {
@@ -343,7 +329,7 @@ export async function openPushSheet(onChange?: (st: PushState) => void): Promise
           setBtnLoading(onBtn, false, "bell", "Aktifkan notifikasi", "Mengaktifkan…");
         }
       });
-      actionWrap.replaceChildren(closeBtn, onBtn);
+      actionWrap.replaceChildren(onBtn);
       return;
     }
 
@@ -352,7 +338,7 @@ export async function openPushSheet(onChange?: (st: PushState) => void): Promise
       pillEl.textContent = "Buka di browser";
       statusEl.textContent =
         "Kamu membuka AnonTalk dari dalam aplikasi lain (Instagram, WhatsApp, TikTok, dll.), dan browser bawaannya tidak mendukung notifikasi. Salin link, lalu buka di Chrome (Android) atau Safari (iPhone).";
-      const copyBtn = btn("Salin link", { cls: "pink grow", icon: "copy" });
+      const copyBtn = btn("Salin link", { cls: "pink block", icon: "copy" });
       copyBtn.addEventListener("click", async () => {
         try {
           await navigator.clipboard.writeText(location.href);
@@ -361,7 +347,7 @@ export async function openPushSheet(onChange?: (st: PushState) => void): Promise
           toast("Gagal menyalin. Salin alamat dari kolom URL secara manual.", "bad");
         }
       });
-      actionWrap.replaceChildren(closeBtn, copyBtn);
+      actionWrap.replaceChildren(copyBtn);
       return;
     }
 
@@ -370,7 +356,7 @@ export async function openPushSheet(onChange?: (st: PushState) => void): Promise
       pillEl.textContent = "iOS terlalu lama";
       statusEl.textContent =
         "Notifikasi push butuh iOS/iPadOS 16.4 atau lebih baru. Perbarui lewat Pengaturan → Umum → Pembaruan Software. Sementara itu pesan baru tetap muncul di dalam aplikasi.";
-      actionWrap.replaceChildren(btn("Mengerti", { cls: "mint block", onclick: close }));
+      actionWrap.replaceChildren();
       return;
     }
 
@@ -379,7 +365,7 @@ export async function openPushSheet(onChange?: (st: PushState) => void): Promise
       pillEl.textContent = "Perlu pasang";
       statusEl.textContent =
         "Di iPhone/iPad, notifikasi saat browser ditutup hanya jalan setelah AnonTalk ditambahkan ke layar utama. Tekan ikon Bagikan (Share) → Tambah ke Layar Utama (Add to Home Screen), lalu buka dari sana.";
-      actionWrap.replaceChildren(btn("Mengerti", { cls: "mint block", onclick: close }));
+      actionWrap.replaceChildren();
       return;
     }
 
@@ -388,7 +374,7 @@ export async function openPushSheet(onChange?: (st: PushState) => void): Promise
       pillEl.textContent = "Diblokir";
       statusEl.textContent =
         "Izin notifikasi sebelumnya ditolak. Buka pengaturan situs di browser (ikon gembok/info di dekat alamat), ubah Notifikasi ke Izinkan, lalu muat ulang halaman.";
-      actionWrap.replaceChildren(btn("Mengerti", { cls: "mint block", onclick: close }));
+      actionWrap.replaceChildren();
       return;
     }
 
@@ -397,14 +383,14 @@ export async function openPushSheet(onChange?: (st: PushState) => void): Promise
       pillEl.textContent = "Belum siap";
       statusEl.textContent =
         "Fitur notifikasi push belum dikonfigurasi oleh admin (VAPID_PUBLIC_KEY di config.js masih kosong).";
-      actionWrap.replaceChildren(closeBtn);
+      actionWrap.replaceChildren();
       return;
     }
 
     pillEl.className = "badge";
     pillEl.textContent = "Tidak didukung";
     statusEl.textContent = "Browser ini belum mendukung Web Push notification. Coba buka di Chrome, Edge, Firefox, atau Safari terbaru (bukan mode private).";
-    actionWrap.replaceChildren(closeBtn);
+    actionWrap.replaceChildren();
   };
 
   render(await getPushState());

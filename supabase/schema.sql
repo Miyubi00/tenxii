@@ -293,8 +293,11 @@ create or replace function public._validate_pass(p_pass text, p_username text)
 returns void language plpgsql immutable
 set search_path = public, extensions as $$
 begin
-  if p_pass is null or char_length(p_pass) < 6 then raise exception 'PASSWORD_PENDEK'; end if;
+  if p_pass is null or char_length(p_pass) < 8 then raise exception 'PASSWORD_PENDEK'; end if;
   if octet_length(p_pass) > 72 then raise exception 'PASSWORD_TERLALU_PANJANG'; end if;
+  if p_pass !~ '[A-Z]' then raise exception 'PASSWORD_TANPA_KAPITAL'; end if;
+  if p_pass !~ '[0-9]' then raise exception 'PASSWORD_TANPA_ANGKA'; end if;
+  if p_pass !~ '[^A-Za-z0-9[:space:]]' then raise exception 'PASSWORD_TANPA_UNIK'; end if;
   if lower(p_pass) = lower(coalesce(p_username, '')) then raise exception 'PASSWORD_SAMA_USERNAME'; end if;
 end $$;
 

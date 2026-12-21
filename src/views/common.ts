@@ -72,6 +72,35 @@ export function passwordField(label: string, autocomplete: string, placeholder =
   return { el, input };
 }
 
+export const PASSWORD_MIN = 8;
+
+export interface PasswordChecks {
+  length: boolean;
+  upper: boolean;
+  digit: boolean;
+  symbol: boolean;
+}
+
+export function passwordChecks(pw: string): PasswordChecks {
+  return {
+    length: Array.from(pw).length >= PASSWORD_MIN,
+    upper: /[A-Z]/.test(pw),
+    digit: /[0-9]/.test(pw),
+    symbol: /[^A-Za-z0-9\s]/.test(pw),
+  };
+}
+
+export function passwordProblem(pw: string): string | null {
+  const c = passwordChecks(pw);
+  if (!c.length) return `Password minimal ${PASSWORD_MIN} karakter.`;
+  if (!c.upper) return "Password harus memuat minimal satu huruf kapital (A-Z).";
+  if (!c.digit) return "Password harus memuat minimal satu angka (0-9).";
+  if (!c.symbol) return "Password harus memuat minimal satu karakter unik (mis. !@#).";
+  return null;
+}
+
+let pwFormSeq = 0;
+
 /**
  * Formulir "password baru + ulangi". Dipakai di layar ganti password pertama dan
  * layar reset lewat QR. onSubmit hanya dipanggil kalau input lolos pemeriksaan dasar.
@@ -80,11 +109,43 @@ export function newPasswordForm(
   submitLabel: string,
   onSubmit: (password: string) => Promise<void>,
 ): HTMLFormElement {
+  const seq = ++pwFormSeq;
+  const rulesId = `pw-rules-${seq}`;
+  const noteId = `pw-note-${seq}`;
   const err = h("div", { class: "err hidden", role: "alert" });
-  const a = passwordField("Password baru", "new-password", "minimal 6 karakter");
+  const a = passwordField("Password baru", "new-password", "minimal 8 karakter");
   const b = passwordField("Ulangi password baru", "new-password", "ketik lagi");
+  a.input.setAttribute("aria-describedby", `${rulesId} ${noteId}`);
   const submit = btn(submitLabel, { cls: "pink block", type: "submit", icon: "check" });
   const label = submit.querySelector("span")!;
+
+  const rules: { key: keyof PasswordChecks; label: string }[] = [
+    { key: "length", label: "Minimal 8 karakter" },
+    { key: "upper", label: "Ada huruf kapital (A-Z)" },
+    { key: "digit", label: "Ada angka (0-9)" },
+    { key: "symbol", label: "Ada karakter unik (!@#)" },
+  ];
+  const ruleEls = rules.map((r) => {
+    const state = h("span", { class: "sr-only" }, " (belum terpenuhi)");
+    const li = h(
+      "li",
+      { class: "pw-rule" },
+      h("span", { class: "pw-rule-ic", "aria-hidden": "true" }, icon("check")),
+      h("span", null, r.label),
+      state,
+    );
+    return { ...r, li, state };
+  });
+  const paintRules = (): void => {
+    const c = passwordChecks(a.input.value);
+    for (const r of ruleEls) {
+      const ok = c[r.key];
+      r.li.classList.toggle("ok", ok);
+      r.state.textContent = ok ? " (terpenuhi)" : " (belum terpenuhi)";
+    }
+  };
+  a.input.addEventListener("input", paintRules);
+  paintRules();
 
   const show = (m: string): void => {
     err.textContent = m;
@@ -97,7 +158,11 @@ export function newPasswordForm(
       onsubmit: async (e: Event) => {
         e.preventDefault();
         err.classList.add("hidden");
-        if (a.input.value.length < 6) return show("Password minimal 6 karakter.");
+        const problem = passwordProblem(a.input.value);
+        if (problem) {
+          paintRules();
+          return show(problem);
+        }
         if (a.input.value !== b.input.value) return show("Kedua password belum sama.");
         submit.disabled = true;
         label.textContent = "Menyimpan…";
@@ -112,8 +177,9 @@ export function newPasswordForm(
     },
     err,
     a.el,
+    h("ul", { class: "pw-rules", id: rulesId, "aria-label": "Syarat password" }, ...ruleEls.map((r) => r.li)),
     b.el,
-    h("p", { class: "hint-line" }, "Minimal 6 karakter dan tidak boleh sama dengan username."),
+    h("p", { class: "hint-line", id: noteId }, "Tidak boleh sama dengan username."),
     submit,
   );
 }

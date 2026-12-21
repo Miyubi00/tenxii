@@ -90,6 +90,7 @@ Di sheet **Bagikan ke story** ada 3 gaya (Sticker, Catatan, Komik; pilihan terak
 
 ## Keamanan
 - Password disimpan sebagai hash bcrypt. Admin tidak bisa melihatnya.
+- Password baru minimal 8 karakter dan wajib memuat huruf kapital, angka, serta karakter unik (mis. `!@#`).
 - Login dibatasi 8 kali salah per 10 menit per username.
 - Satu akun hanya bisa login di satu perangkat. Sesi dianggap aktif jika aplikasi terlihat dalam 3 menit terakhir. Kalau perangkat lain masih aktif, login ditolak; kalau sesi sudah diam selama 3 menit, login baru otomatis menggantikan perangkat lama.
 - Reset QR: token acak 128-bit, sekali pakai, hanya hash-nya disimpan di database. Berlaku 3 menit untuk di-scan. Setelah di-scan, hanya perangkat yang men-scan yang bisa melanjutkan (scan kedua dari perangkat lain ditolak) dan ada waktu 5 menit untuk mengetik password baru. Tautan memakai bagian `#` sehingga tidak ikut terkirim ke server hosting.

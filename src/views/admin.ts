@@ -1,5 +1,5 @@
 import { call, errMsg } from "../api";
-import { avatar, btn, confirmDialog, emptyState, h, loader, mount, setChildren, stopPoll, toast } from "../dom";
+import { avatar, btn, confirmDialog, emptyState, h, loader, mount, openSheet, setChildren, sheetHead, stopPoll, toast } from "../dom";
 import { icon } from "../icons";
 import { state } from "../state";
 import { TOUR_KEYS, tourOnce, type TourStep } from "../tour";
@@ -46,24 +46,16 @@ function downloadCsv(rows: Cred[]): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function modal(label: string, ...content: (HTMLElement | null)[]): { sheet: HTMLElement; close: () => void } {
-  const close = (): void => sheet.remove();
-  const sheet = h(
-    "div",
-    { class: "sheet", onclick: (e: Event) => { if (e.target === sheet) close(); } },
-    h("div", { class: "card scroll", role: "dialog", "aria-modal": "true", "aria-label": label }, ...content),
-  );
-  document.body.append(sheet);
-  return { sheet, close };
-}
-
 function showCreds(rows: Cred[]): void {
   const url = location.href.split("#")[0];
   const text = rows.map((r) => `${r.name}\nUsername: ${r.username}\nPassword awal: ${r.password}`).join("\n\n");
-  const m = modal(
-    "Akun berhasil dibuat",
-    h("h3", null, "Akun berhasil dibuat"),
-    h("p", { class: "muted lead" }, "Password awal hanya tampil sekali."),
+  const m = openSheet({ label: "Akun berhasil dibuat" });
+  m.card.append(
+    sheetHead({
+      title: "Akun berhasil dibuat",
+      subtitle: "Password awal hanya tampil sekali.",
+      onClose: () => m.close(),
+    }),
     h(
       "div",
       { class: "tablewrap" },
@@ -80,7 +72,7 @@ function showCreds(rows: Cred[]): void {
               null,
               h("td", { "data-label": "Nama" }, h("span", null, r.name)),
               h("td", { class: "mono", "data-label": "Username" }, h("span", null, r.username)),
-              h("td", { class: "mono", "data-label": "Password" }, h("span", null, r.password)),
+              h("td", { class: "mono", "data-label": "Password awal" }, h("span", null, r.password)),
             ),
           ),
         ),
@@ -88,10 +80,9 @@ function showCreds(rows: Cred[]): void {
     ),
     h(
       "div",
-      { class: "actions wrap" },
-      btn("Salin semua", { cls: "pink small grow", icon: "copy", onclick: () => copy(`AnonTalk: ${url}\n\n${text}`) }),
-      btn("Unduh CSV", { cls: "ghost small grow", icon: "download", onclick: () => downloadCsv(rows) }),
-      btn("Tutup", { cls: "ghost small grow", icon: "x", onclick: () => m.close() }),
+      { class: "actions" },
+      btn("Salin semua", { cls: "pink grow", icon: "copy", onclick: () => copy(`AnonTalk: ${url}\n\n${text}`) }),
+      btn("Unduh CSV", { cls: "ghost grow", icon: "download", onclick: () => downloadCsv(rows) }),
     ),
   );
 }
@@ -106,32 +97,40 @@ async function openResetQr(s: AdminStudent): Promise<void> {
   };
   const bar = h("div", { class: "bar" }, h("i"));
   const barFill = bar.firstElementChild as HTMLElement;
-  const again = btn("Buat QR baru", { cls: "blue small hidden grow", icon: "refresh" });
-  const m = modal(
-    "QR reset password",
-    h("h3", null, "Reset password " + s.name),
-    h("p", { class: "muted lead" }, "Scan dalam 3 menit."),
-    qrBox,
-    bar,
-    note,
-    h("div", { class: "actions wrap" }, again, btn("Tutup", { cls: "ghost small grow", icon: "x", onclick: () => stop() })),
-  );
-
-  let timers: number[] = [];
-  const stop = (): void => {
-    timers.forEach((t) => window.clearInterval(t));
-    timers = [];
-    m.close();
+  const again = btn("Buat QR baru", { cls: "blue block", icon: "refresh" });
+  const againWrap = h("div", { class: "actions hidden" }, again);
+  const showAgain = (show: boolean): void => {
+    againWrap.classList.toggle("hidden", !show);
   };
+
+  let closed = false;
+  let timers: number[] = [];
   const clearTimers = (): void => {
     timers.forEach((t) => window.clearInterval(t));
     timers = [];
   };
-  m.sheet.addEventListener("click", (e) => { if (e.target === m.sheet) clearTimers(); });
+  const m = openSheet({
+    label: "QR reset password",
+    onClose: () => {
+      closed = true;
+      clearTimers();
+    },
+  });
+  m.card.append(
+    sheetHead({
+      title: "Reset password " + s.name,
+      subtitle: "Scan dalam 3 menit.",
+      onClose: () => m.close(),
+    }),
+    qrBox,
+    bar,
+    note,
+    againWrap,
+  );
 
   const run = async (): Promise<void> => {
     clearTimers();
-    again.classList.add("hidden");
+    showAgain(false);
     qrBox.classList.remove("dim");
     barFill.style.width = "100%";
     setChildren(qrBox, loader());
@@ -140,12 +139,15 @@ async function openResetQr(s: AdminStudent): Promise<void> {
     try {
       r = await call<ResetStart>("admin_start_reset", { p_student: s.id });
     } catch (e) {
+      if (closed) return;
       setChildren(qrBox);
       say(errMsg(e), "bad");
-      again.classList.remove("hidden");
+      showAgain(true);
       return;
     }
+    if (closed) return;
     const { renderSVG } = await import("uqr");
+    if (closed) return;
     const link = location.href.split("#")[0] + "#/reset/" + r.token;
     qrBox.innerHTML = renderSVG(link, { ecc: "M", border: 2, blackColor: "#1c1b33", whiteColor: "#ffffff" });
 
@@ -156,7 +158,7 @@ async function openResetQr(s: AdminStudent): Promise<void> {
       clearTimers();
       barFill.style.width = ok ? "100%" : "0%";
       say(text, ok ? "ok" : "bad");
-      if (!ok) { qrBox.classList.add("dim"); again.classList.remove("hidden"); }
+      if (!ok) { qrBox.classList.add("dim"); showAgain(true); }
       else setChildren(qrBox, h("div", { class: "done" }, icon("check")));
     };
 
@@ -172,13 +174,14 @@ async function openResetQr(s: AdminStudent): Promise<void> {
         : `Berlaku ${rest} detik lagi`);
     };
     updateCountdown();
+    if (closed || finished) return;
     const countdown = window.setInterval(updateCountdown, 1000);
 
     const status = window.setInterval(async () => {
-      if (finished) return;
+      if (finished || closed) return;
       try {
         const st = await call<{ state: ResetState }>("admin_reset_status", { p_reset: r.token });
-        if (finished) return;
+        if (finished || closed) return;
         if (st.state === "done") end("Selesai, password sudah diganti.", true);
         else if (st.state === "scanned") {
           // QR sudah di-scan: hitung mundur 3 menit tidak relevan lagi
@@ -190,9 +193,6 @@ async function openResetQr(s: AdminStudent): Promise<void> {
       } catch { /* abaikan, coba lagi */ }
     }, 2500);
     timers.push(countdown, status);
-    // jendela ditutup lewat tombol "Tutup" atau klik di luar; setelahnya status berhenti
-    const watcher = window.setInterval(() => { if (!document.body.contains(m.sheet)) clearTimers(); }, 1000);
-    timers.push(watcher);
   };
   again.addEventListener("click", () => void run());
   await run();

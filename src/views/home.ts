@@ -1,5 +1,5 @@
 import { call, errMsg } from "../api";
-import { avatar, btn, emptyState, h, mount, poll, setChildren, skeletonList, stopPoll, timeAgo, toast, type Poller } from "../dom";
+import { avatar, btn, emptyState, h, mount, openSheet, poll, setChildren, sheetHead, skeletonList, stopPoll, timeAgo, toast, type Poller } from "../dom";
 import { clearDraft, loadDraft, saveDraft } from "../draft";
 import { icon } from "../icons";
 import { setRealtimeHandler } from "../realtime";
@@ -527,8 +527,9 @@ function openCompose(s: Student): void {
     saveDraft(draftKey, ta.value);
   });
 
-  const close = (): void => sheet.remove();
-  const send = btn("Kirim", { cls: "pink grow", icon: "send" });
+  const m = openSheet({ label: "Pesan untuk " + s.name });
+  const close = (): void => m.close();
+  const send = btn("Kirim", { cls: "pink block", icon: "send" });
   let sending = false;
   send.addEventListener("click", async () => {
     if (sending) return; // jangan bisa di-spam saat koneksi lambat
@@ -551,18 +552,16 @@ function openCompose(s: Student): void {
     }
   });
 
-  const sheet = h(
-    "div",
-    { class: "sheet", onclick: (e: Event) => { if (e.target === sheet) close(); } },
-    h(
-      "div",
-      { class: "card", role: "dialog", "aria-modal": "true", "aria-label": "Pesan untuk " + s.name },
-      h("div", { class: "sheet-head" }, avatar(s.name), h("div", null, h("h3", null, "Untuk " + s.name), h("p", { class: "muted" }, "Pesan anonim"))),
-      ta,
-      cnt,
-      h("div", { class: "actions" }, btn("Batal", { cls: "ghost", onclick: close }), send),
-    ),
+  m.card.append(
+    sheetHead({
+      title: "Untuk " + s.name,
+      subtitle: "Pesan anonim",
+      lead: avatar(s.name),
+      onClose: close,
+    }),
+    ta,
+    cnt,
+    h("div", { class: "actions" }, send),
   );
-  document.body.append(sheet);
   ta.focus();
 }

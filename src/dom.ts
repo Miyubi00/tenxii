@@ -39,6 +39,118 @@ export function setChildren(el: Element, ...nodes: Kids): void {
   el.replaceChildren(...compact(nodes.flat()));
 }
 
+export interface SheetHandle {
+  sheet: HTMLElement;
+  card: HTMLElement;
+  close: () => void;
+}
+
+export interface SheetOptions {
+  label: string;
+  cls?: string;
+  onClose?: () => void;
+}
+
+const FOCUSABLE =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** Bottom sheet bersama: backdrop, Escape, jebakan fokus, dan pemulihan fokus. */
+export function openSheet(opts: SheetOptions): SheetHandle {
+  const prevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  let closed = false;
+
+  const getFocusable = (): HTMLElement[] =>
+    Array.from(card.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => el.getClientRects().length > 0);
+
+  function close(): void {
+    if (closed) return;
+    closed = true;
+    window.removeEventListener("keydown", onKey, true);
+    sheet.remove();
+    try {
+      opts.onClose?.();
+    } finally {
+      if (prevFocus?.isConnected) prevFocus.focus({ preventScroll: true });
+    }
+  }
+
+  function onKey(e: KeyboardEvent): void {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      close();
+      return;
+    }
+    if (e.key !== "Tab") return;
+    const items = getFocusable();
+    if (!items.length) {
+      e.preventDefault();
+      card.focus({ preventScroll: true });
+      return;
+    }
+    const first = items[0]!;
+    const last = items[items.length - 1]!;
+    const active = document.activeElement;
+    if (!card.contains(active) || active === card) {
+      e.preventDefault();
+      (e.shiftKey ? last : first).focus({ preventScroll: true });
+    } else if (e.shiftKey && active === first) {
+      e.preventDefault();
+      last.focus({ preventScroll: true });
+    } else if (!e.shiftKey && active === last) {
+      e.preventDefault();
+      first.focus({ preventScroll: true });
+    }
+  }
+
+  const sheet = h(
+    "div",
+    { class: "sheet", onclick: (e: Event) => { if (e.target === sheet) close(); } },
+    h("div", {
+      class: "card" + (opts.cls ? " " + opts.cls : ""),
+      role: "dialog",
+      "aria-modal": "true",
+      "aria-label": opts.label,
+      tabindex: "-1",
+    }),
+  );
+  const card = sheet.firstElementChild as HTMLElement;
+
+  document.body.append(sheet);
+  window.addEventListener("keydown", onKey, true);
+  queueMicrotask(() => {
+    if (closed || !sheet.isConnected) return;
+    const active = document.activeElement;
+    if (card.contains(active) && active !== card) return;
+    (getFocusable()[0] ?? card).focus({ preventScroll: true });
+  });
+
+  return { sheet, card, close };
+}
+
+/** Header standar bottom sheet: lead opsional, judul + subjudul, dan tombol X kanan atas. */
+export function sheetHead(opts: {
+  title: string;
+  onClose: () => void;
+  subtitle?: Node | string;
+  lead?: Node;
+}): HTMLElement {
+  const sub =
+    typeof opts.subtitle === "string"
+      ? h("p", { class: "muted sheet-sub" }, opts.subtitle)
+      : opts.subtitle ?? null;
+  return h(
+    "div",
+    { class: "sheet-head" },
+    opts.lead ?? null,
+    h("div", { class: "sheet-head-t" }, h("h3", null, opts.title), sub),
+    h(
+      "button",
+      { class: "iconbtn sheet-close", type: "button", "aria-label": "Tutup", title: "Tutup", onclick: opts.onClose },
+      icon("x"),
+    ),
+  );
+}
+
 /** Tombol dengan ikon + label teks. */
 export function btn(
   label: string,
