@@ -79,7 +79,7 @@ export function viewLogin(msg?: string): void {
         try {
           const r = await rpc<LoginResult>("app_login", { p_username: user.value, p_password: pass.input.value });
           if (!r.ok || !r.token || !r.me) {
-            showError(ERR[r.error ?? ""] ?? "Login gagal.", r.error === "AKUN_SEDANG_AKTIF");
+            showError(ERR[r.error ?? ""] ?? "Login gagal.", r.error === "AKUN_SEDANG_AKTIF" || r.error === "AKUN_NONAKTIF");
             submit.disabled = false;
             label.textContent = "Masuk";
             return;

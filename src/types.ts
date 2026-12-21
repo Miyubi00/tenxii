@@ -88,6 +88,7 @@ export interface AdminStudent {
   name: string;
   username: string;
   pending: boolean;
+  disabled: boolean;
 }
 
 export interface Overview {

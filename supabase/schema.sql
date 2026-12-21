@@ -39,9 +39,12 @@ create table if not exists public.students (
   pass_hash   text not null,
   must_change boolean not null default true,
   is_admin    boolean not null default false,
+  disabled    boolean not null default false,
   created_at  timestamptz not null default now()
 );
 alter table public.students drop column if exists avatar;
+-- Admin bisa menonaktifkan akun sementara (tidak bisa login, sesi diputus).
+alter table public.students add column if not exists disabled boolean not null default false;
 
 -- Upgrade dari v1: pin_hash -> pass_hash, tambah must_change
 do $$
@@ -247,12 +250,16 @@ $$;
 create or replace function public._me(p_token uuid, p_pending boolean default false)
 returns uuid language plpgsql security definer
 set search_path = public, extensions as $$
-declare v uuid; mc boolean;
+declare v uuid; mc boolean; dis boolean;
 begin
-  select s.id, s.must_change into v, mc
+  select s.id, s.must_change, s.disabled into v, mc, dis
     from sessions x join students s on s.id = x.student_id
    where x.token = p_token and x.expires_at > now();
   if v is null then raise exception 'SESI_HABIS'; end if;
+  if dis then
+    delete from sessions where token = p_token;
+    raise exception 'SESI_HABIS';
+  end if;
 
   update sessions set last_seen = now()
    where token = p_token and last_seen < now() - interval '1 minute';
@@ -334,6 +341,9 @@ begin
     insert into login_attempts(username) values (v_user);
     return json_build_object('ok', false, 'error', 'LOGIN_GAGAL');
   end if;
+  if s.disabled then
+    return json_build_object('ok', false, 'error', 'AKUN_NONAKTIF');
+  end if;
 
   delete from login_attempts where username = v_user;
   delete from sessions where expires_at < now();
@@ -402,6 +412,9 @@ begin
   if not found or r.used_at is not null then raise exception 'QR_TIDAK_VALID'; end if;
   if r.claimed_at is not null then raise exception 'QR_SUDAH_DIGUNAKAN'; end if;
   if r.expires_at <= now() then raise exception 'QR_KEDALUWARSA'; end if;
+  if exists (select 1 from students where id = r.student_id and disabled) then
+    raise exception 'AKUN_NONAKTIF';
+  end if;
 
   v_claim := encode(gen_random_bytes(16), 'hex');
   update reset_tokens set claimed_at = now(), claim_hash = _hash_tok(v_claim) where id = r.id;
@@ -424,6 +437,7 @@ begin
   if r.claimed_at + interval '5 minutes' <= now() then raise exception 'QR_KEDALUWARSA'; end if;
 
   select * into s from students where id = r.student_id for update;
+  if s.disabled then raise exception 'AKUN_NONAKTIF'; end if;
   perform _validate_pass(p_new, s.username);
 
   update students set pass_hash = crypt(p_new, gen_salt('bf', 8)), must_change = false where id = s.id;
@@ -1045,7 +1059,7 @@ begin
     'students', coalesce((
       select json_agg(json_build_object(
                'id', s.id, 'name', s.name, 'username', s.username,
-               'pending', s.must_change
+               'pending', s.must_change, 'disabled', s.disabled
              ) order by s.name)
         from students s where not s.is_admin
     ), '[]'::json)
@@ -1094,11 +1108,12 @@ end $$;
 create or replace function public.admin_start_reset(p_token uuid, p_student uuid)
 returns json language plpgsql security definer
 set search_path = public, extensions as $$
-declare v_name text; raw text;
+declare v_name text; v_disabled boolean; raw text;
 begin
   perform _admin(p_token);
-  select name into v_name from students where id = p_student and not is_admin;
+  select name, disabled into v_name, v_disabled from students where id = p_student and not is_admin;
   if not found then raise exception 'SISWA_TIDAK_ADA'; end if;
+  if v_disabled then raise exception 'AKUN_NONAKTIF'; end if;
 
   delete from reset_tokens where created_at < now() - interval '1 day';
   delete from reset_tokens where student_id = p_student and used_at is null;
@@ -1125,6 +1140,28 @@ begin
     when r.claimed_at is null and r.expires_at > now() then 'waiting'
     else 'expired' end;
   return json_build_object('state', st);
+end $$;
+
+-- Nyalakan / nonaktifkan akun siswa. Saat dinonaktifkan: sesi HP diputus,
+-- tidak bisa login, dan QR reset ditolak. Chat dari teman tetap tersimpan.
+create or replace function public.admin_set_disabled(p_token uuid, p_student uuid, p_disabled boolean)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare v_user text;
+begin
+  perform _admin(p_token);
+  select username into v_user from students where id = p_student and not is_admin for update;
+  if not found then raise exception 'SISWA_TIDAK_ADA'; end if;
+
+  if coalesce(p_disabled, false) then
+    update students set disabled = true where id = p_student;
+    delete from sessions where student_id = p_student;
+    delete from reset_tokens where student_id = p_student and used_at is null;
+    delete from login_attempts where username = v_user;
+  else
+    update students set disabled = false where id = p_student;
+  end if;
+  return json_build_object('ok', true, 'disabled', coalesce(p_disabled, false));
 end $$;
 
 create or replace function public.admin_delete_student(p_token uuid, p_student uuid)
@@ -1194,6 +1231,7 @@ grant execute on function public.admin_overview(uuid)                   to anon,
 grant execute on function public.admin_add_students(uuid, text[])       to anon, authenticated;
 grant execute on function public.admin_start_reset(uuid, uuid)          to anon, authenticated;
 grant execute on function public.admin_reset_status(uuid, text)         to anon, authenticated;
+grant execute on function public.admin_set_disabled(uuid, uuid, boolean) to anon, authenticated;
 grant execute on function public.admin_delete_student(uuid, uuid)       to anon, authenticated;
 
 notify pgrst, 'reload schema';

@@ -82,6 +82,7 @@ App ini sudah mendukung PWA + Web Push (`manifest.webmanifest`, `sw.js`, `src/pu
 1. Buka website **lewat alamat aslinya** (bukan localhost), login `admin`.
 2. **Tambah siswa**: tempel nama (satu per baris), klik **Buat akun**. Salin atau unduh CSV daftar username + password awal, lalu bagikan ke siswa. Password awal hanya tampil sekali.
 3. **Reset password siswa**: cari namanya di daftar, klik **Reset**, tunjukkan QR ke siswa. Layar admin menampilkan status: menunggu scan, sudah di-scan, selesai.
+4. **Nonaktifkan / aktifkan akun**: klik **Nonaktifkan** di daftar siswa. Siswa langsung keluar dari HP-nya dan tidak bisa login. Teman masih bisa mengirim chat ke akun itu. QR reset ditolak selama akun nonaktif; klik **Aktifkan** dulu untuk menyalakan lagi.
 
 > QR berisi alamat website tempat admin membuka panel. Kalau admin membuka dari `localhost`, QR akan mengarah ke localhost dan tidak bisa dibuka HP siswa.
 
@@ -147,4 +148,4 @@ Kosongkan `DATA_EPOCH` (`""`) kalau fitur ini tidak diperlukan. Tombol **?** di 
 
 Geser gelembung lawan ke kanan, atau gelembung sendiri ke kiri (HP), sampai terasa getar, lepas, lalu tulis balasan. Geser balik sebelum lepas, tombol ✕, atau Esc membatalkan. Di desktop: klik gelembung lalu tombol panah balas. Mengetuk kutipan melompat ke pesan asli.
 
-**Urutan deploy:** jalankan ulang seluruh `supabase/schema.sql` di SQL Editor (menambah kolom `messages.reply_to` dan parameter `p_reply_to` pada `app_post`) SEBELUM mengunggah frontend baru. Klien lama tetap jalan di database baru, tapi klien baru gagal kirim di database lama.
+**Urutan deploy:** jalankan ulang seluruh `supabase/schema.sql` di SQL Editor (menambah kolom `messages.reply_to`, parameter `p_reply_to` pada `app_post`, kolom `students.disabled`, dan fungsi `admin_set_disabled`) SEBELUM mengunggah frontend baru. Klien lama tetap jalan di database baru, tapi klien baru gagal kirim di database lama.

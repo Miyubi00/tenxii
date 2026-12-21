@@ -6,6 +6,7 @@ export const ERR: Record<string, string> = {
   SESI_HABIS: "Sesi habis, login lagi.",
   LOGIN_GAGAL: "Username atau password salah.",
   AKUN_SEDANG_AKTIF: "Akun ini masih aktif di perangkat atau tab lain. Tutup AnonTalk di sana lalu coba lagi 3 menit, atau minta admin reset password untuk memutus sesi.",
+  AKUN_NONAKTIF: "Akun ini sedang dinonaktifkan admin. Minta admin mengaktifkan kembali.",
   TERLALU_BANYAK_PERCOBAAN: "Terlalu banyak percobaan. Coba lagi nanti.",
   WAJIB_GANTI_PASSWORD: "Ganti password awal dulu.",
   PASSWORD_PENDEK: "Password minimal 8 karakter.",

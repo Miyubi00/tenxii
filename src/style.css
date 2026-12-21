@@ -61,6 +61,7 @@ h1,h2,h3{font-weight:800;line-height:1.15}
 .btn.pink{background:var(--pink);color:#fff}
 .btn.blue{background:var(--blue);color:#fff}
 .btn.mint{background:var(--mint)}
+.btn.amber{background:#ffe08a;color:var(--ink)}
 .btn.red{background:var(--red);color:#fff}
 .btn.ghost{background:#fff;box-shadow:none;border-width:2px;border-color:rgba(28,27,51,.35)}
 .btn.ghost:hover{border-color:var(--ink);transform:none;box-shadow:none}
@@ -456,22 +457,25 @@ h1,h2,h3{font-weight:800;line-height:1.15}
 .table td:last-child,.table th:last-child{border-right:2px solid var(--ink);border-radius:0 12px 12px 0}
 .table th{background:var(--yellow)}
 .mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-weight:800;letter-spacing:.04em}
-.srow{display:flex;align-items:center;gap:10px;background:#fff;border:2px solid var(--ink);border-radius:16px;padding:10px;margin-bottom:10px;flex-wrap:wrap}
-.srow .meta{flex:1;min-width:150px}
-.srow .meta b{display:block;font-size:var(--t-md);font-weight:700}
-.srow .meta small{color:var(--soft);font-weight:600}
-.srow .acts{display:flex;gap:6px}
-/* aksi per siswa: tingkat sekunder; Hapus paling tenang tapi tetap jelas berbahaya */
-.srow .acts .btn{box-shadow:none;border-width:2px;border-color:var(--line)}
-.srow .acts .btn.blue{background:#e3efff;color:#1b5fd1}
-.srow .acts .btn.red{background:#ffe3e6;color:#b3122a}
-.srow .acts .btn:hover{border-color:var(--ink);transform:none}
+.srow{display:flex;align-items:center;gap:12px;background:#fff;border:2px solid var(--ink);border-radius:16px;padding:10px 10px 10px 12px;margin-bottom:10px}
+.srow .meta{flex:1;min-width:0;overflow:hidden}
+.srow .meta b{display:block;font-size:var(--t-md);font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.srow .meta small{display:block;color:var(--soft);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.srow .btn.icononly{flex:none;width:40px;height:40px;padding:0;border-color:var(--line);border-radius:12px;background:#f6f1e2;color:var(--ink)}
+.srow .btn.icononly:hover{border-color:var(--ink);background:#fff3c4;transform:none;box-shadow:none}
+.srow .btn.icononly:active{box-shadow:none}
+.srow .btn.icononly .ic{width:20px;height:20px}
+.sa-list{display:flex;flex-direction:column;gap:10px;margin-top:14px}
+.sa-list .btn{width:100%}
+.sheet-head .av-wrap .avatar{width:44px;height:44px;border-radius:14px}
 /* penanda status siswa: titik penuh = aktif, lingkaran kosong = belum aktif */
 .av-wrap{position:relative;flex:none;display:grid}
 .state{position:absolute;right:-4px;bottom:-4px;width:15px;height:15px;border-radius:50%;border:2px solid var(--ink);background:#fff}
 .state.ok{background:var(--mint)}
+.state.off{background:#b9b6cc}
 .sd{display:inline-block;width:10px;height:10px;margin-right:6px;border-radius:50%;border:2px solid var(--ink);background:#fff;vertical-align:-1px}
 .sd.ok{background:var(--mint)}
+.sd.off{background:#b9b6cc}
 .filter.on .sd{border-color:#fff}
 /* status QR di panel admin */
 .qr-note{display:block;width:fit-content;max-width:100%;margin:10px auto 0;min-height:34px;padding:6px 14px;border-radius:99px;border:2px solid transparent;text-align:center;font-size:var(--t-sm);font-weight:700;color:var(--soft)}
@@ -491,10 +495,11 @@ h1,h2,h3{font-weight:800;line-height:1.15}
     white-space:normal;overflow-wrap:anywhere;line-height:1.2;
   }
   .list .row .side{font-size:.72rem}
-  .srow{align-items:flex-start}
-  .srow .meta{min-width:0;overflow-wrap:anywhere}
-  .srow .acts{width:100%}
-  .srow .acts .btn{flex:1}
+  .srow{gap:10px;padding:8px 8px 8px 10px;border-radius:14px;margin-bottom:8px}
+  .srow .avatar{width:40px;height:40px;border-radius:13px;font-size:.9rem}
+  .srow .meta b{font-size:.95rem;line-height:1.25}
+  .srow .meta small{font-size:.78rem}
+  .srow .btn.icononly{width:38px;height:38px}
   .tablewrap{overflow-x:visible}
   .table,.table tbody,.table tr,.table td{display:block}
   .table thead{display:none}

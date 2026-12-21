@@ -23,7 +23,7 @@ const ADMIN_TOUR: TourStep[] = [
     target: '[data-tour="admin-search"]',
     icon: "search",
     title: "Cari, saring, reset, hapus",
-    body: "Cari siswa, atau saring yang Aktif dan Belum aktif. Tombol Reset membuat QR untuk memutus sesi lama saat siswa minta reset password.",
+    body: "Cari siswa, atau saring yang Aktif, Belum aktif, dan Nonaktif. Tombol Reset membuat QR untuk memutus sesi lama. Tombol Nonaktifkan memutus sesi HP siswa dan memblokir login sementara.",
   },
 ];
 
@@ -208,8 +208,15 @@ export async function viewAdmin(): Promise<void> {
 
   let students: AdminStudent[] = [];
   let query = "";
-  type Filter = "all" | "active" | "pending";
+  type Filter = "all" | "active" | "pending" | "off";
   let filter: Filter = "all";
+  const matchFilter = (s: AdminStudent, k: Filter): boolean =>
+    k === "all" ? true
+      : k === "off" ? s.disabled
+      : k === "pending" ? !s.disabled && s.pending
+      : !s.disabled && !s.pending;
+  const statusOf = (s: AdminStudent): string =>
+    s.disabled ? "Nonaktif" : s.pending ? "Belum aktif" : "Aktif";
 
   const act = async (fn: () => Promise<unknown>, okMsg?: string): Promise<void> => {
     try {
@@ -225,18 +232,85 @@ export async function viewAdmin(): Promise<void> {
     draw(await call<Overview>("admin_overview"));
   }
 
+  /** Sheet aksi per siswa: tombol jadi lega dan daftar tetap ringkas. */
+  function openStudentActions(s: AdminStudent): void {
+    const m = openSheet({ label: "Aksi untuk " + s.name });
+    const close = (): void => m.close();
+    const reset = btn("Reset password", {
+      cls: "blue block", icon: "qr", title: "Buat QR reset password",
+      onclick: () => { close(); void openResetQr(s); },
+    });
+    if (s.disabled) {
+      reset.disabled = true;
+      reset.title = "Nyalakan akun dulu untuk reset password";
+    }
+    m.card.append(
+      sheetHead({
+        title: s.name,
+        subtitle: "@" + s.username + " · " + statusOf(s),
+        lead: h(
+          "div",
+          { class: "av-wrap" },
+          avatar(s.name, true),
+          h("span", { class: "state " + (s.disabled ? "off" : s.pending ? "wait" : "ok") }),
+        ),
+        onClose: close,
+      }),
+      h(
+        "div",
+        { class: "sa-list" },
+        reset,
+        s.disabled
+          ? btn("Aktifkan akun", {
+              cls: "mint block", icon: "power", title: "Nyalakan akun supaya bisa login lagi",
+              onclick: () => { close(); void act(() => call("admin_set_disabled", { p_student: s.id, p_disabled: false }), "Akun diaktifkan"); },
+            })
+          : btn("Nonaktifkan akun", {
+              cls: "amber block", icon: "power", title: "Putus sesi HP dan blokir login sementara",
+              onclick: async () => {
+                const yes = await confirmDialog(
+                  `${s.name} akan keluar dari HP-nya dan tidak bisa login. Teman masih bisa mengirim chat ke akun ini.`,
+                  { title: "Nonaktifkan akun?", ok: "Nonaktifkan", danger: true },
+                );
+                if (!yes) return;
+                close();
+                await act(() => call("admin_set_disabled", { p_student: s.id, p_disabled: true }), "Akun dinonaktifkan");
+              },
+            }),
+        btn("Hapus siswa", {
+          cls: "red block", icon: "trash",
+          onclick: async () => {
+            const yes = await confirmDialog(`${s.name} dan semua chatnya akan dihapus.`, {
+              title: "Hapus siswa?",
+              ok: "Hapus",
+              danger: true,
+            });
+            if (!yes) return;
+            close();
+            await act(() => call("admin_delete_student", { p_student: s.id }), "Siswa dihapus");
+          },
+        }),
+      ),
+    );
+  }
+
   const list = h("div");
   function drawStudents(): void {
     const f = students.filter(
       (s) =>
-        (filter === "all" || (filter === "pending") === s.pending) &&
+        matchFilter(s, filter) &&
         (s.name + " " + s.username).toLowerCase().includes(query.toLowerCase()),
     );
     setChildren(
       list,
       f.length
-        ? f.map((s) =>
-            h(
+        ? f.map((s) => {
+            const more = btn("Aksi", {
+              cls: "ghost small icononly", icon: "more", title: "Aksi untuk " + s.name,
+              onclick: () => openStudentActions(s),
+            });
+            more.setAttribute("aria-label", "Aksi untuk " + s.name);
+            return h(
               "div",
               { class: "srow" },
               h(
@@ -244,31 +318,16 @@ export async function viewAdmin(): Promise<void> {
                 { class: "av-wrap" },
                 avatar(s.name, true),
                 h("span", {
-                  class: "state " + (s.pending ? "wait" : "ok"),
+                  class: "state " + (s.disabled ? "off" : s.pending ? "wait" : "ok"),
                   role: "img",
-                  "aria-label": s.pending ? "Belum aktif" : "Aktif",
-                  title: s.pending ? "Belum aktif" : "Aktif",
+                  "aria-label": statusOf(s),
+                  title: statusOf(s),
                 }),
               ),
               h("div", { class: "meta" }, h("b", null, s.name), h("small", null, "@" + s.username)),
-              h(
-                "div",
-                { class: "acts" },
-                btn("Reset", { cls: "blue small", icon: "qr", title: "Buat QR reset password", onclick: () => void openResetQr(s) }),
-                btn("Hapus", {
-                  cls: "red small", icon: "trash",
-                  onclick: async () => {
-                    const yes = await confirmDialog(`${s.name} dan semua chatnya akan dihapus.`, {
-                      title: "Hapus siswa?",
-                      ok: "Hapus",
-                      danger: true,
-                    });
-                    if (yes) await act(() => call("admin_delete_student", { p_student: s.id }), "Siswa dihapus");
-                  },
-                }),
-              ),
-            ),
-          )
+              more,
+            );
+          })
         : emptyState("users", students.length ? "Tidak ketemu" : "Belum ada siswa", students.length ? "Coba kata kunci atau filter lain." : "Tambahkan siswa di atas."),
     );
   }
@@ -299,8 +358,8 @@ export async function viewAdmin(): Promise<void> {
       value: query, oninput: (e: Event) => { query = (e.target as HTMLInputElement).value; drawStudents(); },
     });
 
-    const FILTERS: [Filter, string][] = [["all", "Semua"], ["active", "Aktif"], ["pending", "Belum aktif"]];
-    const total = (k: Filter): number => students.filter((s) => k === "all" || (k === "pending") === s.pending).length;
+    const FILTERS: [Filter, string][] = [["all", "Semua"], ["active", "Aktif"], ["pending", "Belum aktif"], ["off", "Nonaktif"]];
+    const total = (k: Filter): number => students.filter((s) => matchFilter(s, k)).length;
     const chips: [Filter, HTMLButtonElement][] = [];
     for (const [key, label] of FILTERS) {
       const n = total(key);
@@ -317,7 +376,7 @@ export async function viewAdmin(): Promise<void> {
             drawStudents();
           },
         },
-        key === "all" ? null : h("span", { class: "sd " + (key === "active" ? "ok" : "wait"), "aria-hidden": "true" }),
+        key === "all" ? null : h("span", { class: "sd " + (key === "active" ? "ok" : key === "off" ? "off" : "wait"), "aria-hidden": "true" }),
         label,
         h("span", { class: "n" + (n === 0 ? " zero" : "") }, n),
       );
@@ -327,7 +386,7 @@ export async function viewAdmin(): Promise<void> {
       "div",
       { class: "tools", "data-tour": "admin-search" },
       search,
-      h("div", { class: "filterbar" }, h("div", { class: "filters", role: "group", "aria-label": "Saring siswa" }, ...chips.map(([, el]) => el))),
+      h("div", { class: "filterbar" }, h("div", { class: "filters home-filters", role: "group", "aria-label": "Saring siswa" }, ...chips.map(([, el]) => el))),
     );
 
     setChildren(
