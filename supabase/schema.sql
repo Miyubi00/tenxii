@@ -25,6 +25,79 @@
 
 create extension if not exists pgcrypto with schema extensions;
 
+-- ---------------------------------------------------------------------
+--  ENKRIPSI ISI PESAN (di sisi server)
+--  Isi pesan disimpan sebagai 'e1:<base64>' (AES-256, PGP simetris + MDC).
+--  Kunci disimpan di Supabase Vault (nama: anontalk_msg_key). Bila Vault tidak ada
+--  (mis. Postgres biasa), kunci memakai tabel terkunci public._app_keys.
+--  Pesan lama yang masih teks biasa tetap terbaca (dibaca apa adanya) sampai
+--  dienkripsi dengan supabase/enkripsi-pesan-lama.sql.
+--  JANGAN hilangkan kuncinya: tanpa kunci, pesan terenkripsi tidak bisa dibuka lagi.
+-- ---------------------------------------------------------------------
+do $$ begin
+  begin
+    create extension if not exists supabase_vault;
+  exception when others then
+    null; -- Vault tidak tersedia: pakai tabel _app_keys
+  end;
+end $$;
+
+create table if not exists public._app_keys (
+  name  text primary key,
+  value text not null
+);
+
+create or replace function public._msg_key()
+returns text language plpgsql stable security definer
+set search_path = public, extensions as $$
+declare k text;
+begin
+  if to_regclass('vault.decrypted_secrets') is not null then
+    execute $q$select decrypted_secret from vault.decrypted_secrets where name = 'anontalk_msg_key'$q$ into k;
+  else
+    select value into k from public._app_keys where name = 'msg_key';
+  end if;
+  if k is null then raise exception 'KUNCI_ENKRIPSI_TIDAK_ADA'; end if;
+  return k;
+end $$;
+
+-- Membuat kunci acak bila belum ada. Aman dijalankan berulang (tidak menimpa kunci lama).
+create or replace function public._ensure_msg_key()
+returns text language plpgsql security definer
+set search_path = public, extensions as $$
+declare k text;
+begin
+  begin
+    perform public._msg_key();
+    return 'kunci sudah ada';
+  exception when others then
+    if sqlerrm <> 'KUNCI_ENKRIPSI_TIDAK_ADA' then raise; end if;
+  end;
+  k := encode(gen_random_bytes(32), 'hex');
+  -- Pilih tempat penyimpanan sama seperti _msg_key(): Vault bila ada. (Signature create_secret di Supabase
+  -- punya 4 argumen dengan default, jadi dipanggil dengan 3 argumen pertama saja.)
+  if to_regclass('vault.decrypted_secrets') is not null then
+    execute 'select vault.create_secret($1, $2, $3)' using k, 'anontalk_msg_key', 'Kunci enkripsi isi pesan AnonTalk';
+    return 'kunci dibuat di Vault';
+  end if;
+  insert into public._app_keys(name, value) values ('msg_key', k) on conflict do nothing;
+  return 'kunci dibuat di tabel _app_keys';
+end $$;
+
+create or replace function public._enc(p_text text, p_key text)
+returns text language sql immutable set search_path = public, extensions as $$
+  select 'e1:' || encode(
+    pgp_sym_encrypt_bytea(convert_to(p_text, 'UTF8'), p_key, 'cipher-algo=aes256, compress-algo=0, s2k-mode=1'),
+    'base64')
+$$;
+
+create or replace function public._dec(p_text text, p_key text)
+returns text language sql immutable set search_path = public, extensions as $$
+  select case when p_text like 'e1:%'
+              then convert_from(pgp_sym_decrypt_bytea(decode(substr(p_text, 4), 'base64'), p_key), 'UTF8')
+              else p_text end
+$$;
+
 -- Sisa fitur avatar emoji (tidak dipakai lagi): bersihkan bila ada.
 drop function if exists public._rand_avatar();
 drop function if exists public._avatar_pool();
@@ -116,13 +189,13 @@ create table if not exists public.messages (
   id              bigint generated always as identity primary key,
   conversation_id uuid not null references public.conversations(id) on delete cascade,
   author_id       uuid not null references public.students(id) on delete cascade,
-  body            text not null check (char_length(body) between 1 and 1000),
+  body            text not null check (char_length(body) between 1 and 8000),  -- isi terenkripsi lebih panjang dari teks asli; batas 1000 karakter dicek di app_post/app_start
   created_at      timestamptz not null default now(),
   read_at         timestamptz
 );
 alter table public.messages drop constraint if exists messages_body_check;
 alter table public.messages add constraint messages_body_check
-  check (char_length(body) between 1 and 1000);
+  check (char_length(body) between 1 and 8000);
 create index if not exists messages_conv_idx on public.messages(conversation_id, id);
 create index if not exists messages_author_idx on public.messages(author_id, created_at);
 create index if not exists messages_unread_idx on public.messages(conversation_id) where read_at is null;
@@ -184,6 +257,21 @@ create table if not exists public.push_config (
   updated_at   timestamptz not null default now()
 );
 
+-- Pengumuman global untuk siswa (satu baris, id = true), diatur admin.
+-- mode: daily = popup sekali sehari saat membuka halaman Pesan;
+--       always = banner yang selalu tampil di halaman Pesan.
+-- ends_at opsional: pengumuman otomatis berhenti tayang setelah waktu ini.
+create table if not exists public.announcement (
+  id         boolean primary key default true check (id),
+  enabled    boolean not null default false,
+  title      text not null default '' check (char_length(title) <= 60),
+  body       text not null default '' check (char_length(body) <= 300),
+  mode       text not null default 'daily' check (mode in ('daily', 'always')),
+  ends_at    timestamptz,
+  updated_at timestamptz not null default now()
+);
+insert into public.announcement(id) values (true) on conflict (id) do nothing;
+
 -- Julukan unik per penerima (jaga-jaga kalau ada dua kiriman bersamaan)
 do $$
 begin
@@ -204,10 +292,13 @@ alter table public.messages       enable row level security;
 alter table public.reset_tokens       enable row level security;
 alter table public.push_subscriptions enable row level security;
 alter table public.push_config        enable row level security;
+alter table public.announcement       enable row level security;
+alter table public._app_keys          enable row level security;
 
 revoke all on table public.students, public.sessions, public.login_attempts,
   public.alias_pool, public.conversations, public.messages,
-  public.reset_tokens, public.push_subscriptions, public.push_config
+  public.reset_tokens, public.push_subscriptions, public.push_config,
+  public.announcement, public._app_keys
   from anon, authenticated;
 
 -- Edge Function send-push memakai service_role untuk membaca/membersihkan langganan.
@@ -682,7 +773,8 @@ begin
     return NEW;
   end if;
 
-  v_body := case when char_length(NEW.body) > 120 then left(NEW.body, 119) || '…' else NEW.body end;
+  v_body := public._dec(NEW.body, public._msg_key());
+  v_body := case when char_length(v_body) > 120 then left(v_body, 119) || '…' else v_body end;
 
   perform net.http_post(
     url := cfg.function_url,
@@ -733,6 +825,31 @@ end $$;
 -- ---------------------------------------------------------------------
 --  FUNGSI UNTUK SISWA
 -- ---------------------------------------------------------------------
+-- Pengumuman aktif untuk halaman Pesan. { active: false } bila tidak ada,
+-- nonaktif, kosong, atau sudah melewati tanggal berakhir.
+create or replace function public.app_announcement(p_token uuid)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare a announcement%rowtype;
+begin
+  perform _me(p_token);
+  select * into a from public.announcement
+   where id = true and enabled
+     and char_length(trim(body)) > 0
+     and (ends_at is null or ends_at > now());
+  if not found then
+    return json_build_object('active', false);
+  end if;
+  return json_build_object(
+    'active', true,
+    'title', a.title,
+    'body', a.body,
+    'mode', a.mode,
+    'ends_at', a.ends_at,
+    'updated_at', a.updated_at
+  );
+end $$;
+
 create or replace function public.app_students(p_token uuid)
 returns json language plpgsql security definer
 set search_path = public, extensions as $$
@@ -795,7 +912,7 @@ begin
     returning * into c;
   end if;
 
-  insert into messages(conversation_id, author_id, body) values (c.id, me, v_body);
+  insert into messages(conversation_id, author_id, body) values (c.id, me, _enc(v_body, _msg_key()));
   update conversations set last_message_at = now() where id = c.id;
 
   return json_build_object('conversation_id', c.id);
@@ -803,10 +920,11 @@ end $$;
 
 -- Ringkasan pesan yang dibalas (dipotong 140 karakter). mine = pesan itu milik saya.
 -- Hanya "mine / bukan", tidak pernah identitas penulis.
-create or replace function public._reply_ref(p_id bigint, p_me uuid)
+drop function if exists public._reply_ref(bigint, uuid);
+create or replace function public._reply_ref(p_id bigint, p_me uuid, p_key text default null)
 returns json language sql stable security definer
 set search_path = public, extensions as $$
-  select json_build_object('id', r.id, 'body', left(r.body, 140), 'mine', (r.author_id = p_me))
+  select json_build_object('id', r.id, 'body', left(_dec(r.body, coalesce(p_key, _msg_key())), 140), 'mine', (r.author_id = p_me))
     from messages r where r.id = p_id
 $$;
 
@@ -837,7 +955,7 @@ begin
   perform _check_rate(me);
 
   insert into messages(conversation_id, author_id, body, reply_to)
-  values (c.id, me, v_body, p_reply_to);
+  values (c.id, me, _enc(v_body, _msg_key()), p_reply_to);
   update conversations set last_message_at = now() where id = c.id;
 
   return json_build_object('ok', true);
@@ -849,7 +967,9 @@ end $$;
 create or replace function public.app_inbox(p_token uuid)
 returns json language plpgsql security definer
 set search_path = public, extensions as $$
-declare me uuid := _me(p_token);
+declare
+  me uuid := _me(p_token);
+  k text := _msg_key();
 begin
   return coalesce((
     select json_agg(t order by t.last_message_at desc)
@@ -858,7 +978,7 @@ begin
                case when c.recipient_id = me then 'in' else 'out' end as kind,
                case when c.recipient_id = me then c.alias else rs.name end as title,
                c.last_message_at,
-               left(lm.body, 80) as preview,
+               left(_dec(lm.body, k), 80) as preview,
                (lm.author_id = me) as last_mine,
                (case when c.recipient_id = me then c.recipient_fav else c.sender_fav end) as favorite,
                (select count(*) from messages m
@@ -890,6 +1010,7 @@ returns json language plpgsql security definer
 set search_path = public, extensions as $$
 declare
   me uuid := _me(p_token);
+  k text := _msg_key();
   c conversations%rowtype;
   v_title text;
   v_msgs json := '[]'::json;
@@ -918,7 +1039,7 @@ begin
        limit 51
     )
     select count(*),
-           coalesce(json_agg(json_build_object('id', r.id, 'body', r.body, 'created_at', r.created_at, 'mine', r.mine, 'reply', _reply_ref(r.reply_to, me)) order by r.id) filter (where r.rn <= 50), '[]'::json)
+           coalesce(json_agg(json_build_object('id', r.id, 'body', _dec(r.body, k), 'created_at', r.created_at, 'mine', r.mine, 'reply', _reply_ref(r.reply_to, me, k)) order by r.id) filter (where r.rn <= 50), '[]'::json)
       into v_count, v_msgs
       from raw r;
     v_has_more := v_count > 50;
@@ -932,7 +1053,7 @@ begin
        limit 101
     )
     select count(*),
-           coalesce(json_agg(json_build_object('id', r.id, 'body', r.body, 'created_at', r.created_at, 'mine', r.mine, 'reply', _reply_ref(r.reply_to, me)) order by r.id) filter (where r.rn <= 100), '[]'::json)
+           coalesce(json_agg(json_build_object('id', r.id, 'body', _dec(r.body, k), 'created_at', r.created_at, 'mine', r.mine, 'reply', _reply_ref(r.reply_to, me, k)) order by r.id) filter (where r.rn <= 100), '[]'::json)
       into v_count, v_msgs
       from raw r;
     v_has_more := v_count > 100;
@@ -940,7 +1061,7 @@ begin
     select coalesce(json_agg(x order by x.id), '[]'::json)
       into v_msgs
       from (
-        select m.id, m.body, m.created_at, (m.author_id = me) as mine, _reply_ref(m.reply_to, me) as reply
+        select m.id, _dec(m.body, k) as body, m.created_at, (m.author_id = me) as mine, _reply_ref(m.reply_to, me, k) as reply
           from messages m
          where m.conversation_id = c.id and m.id > p_after
          order by m.id asc
@@ -1062,7 +1183,18 @@ begin
                'pending', s.must_change, 'disabled', s.disabled
              ) order by s.name)
         from students s where not s.is_admin
-    ), '[]'::json)
+    ), '[]'::json),
+    'announcement', (
+      select json_build_object(
+        'enabled', a.enabled,
+        'active', a.enabled and char_length(trim(a.body)) > 0 and (a.ends_at is null or a.ends_at > now()),
+        'title', a.title,
+        'body', a.body,
+        'mode', a.mode,
+        'ends_at', a.ends_at,
+        'updated_at', a.updated_at
+      ) from public.announcement a where a.id
+    )
   );
 end $$;
 
@@ -1164,6 +1296,50 @@ begin
   return json_build_object('ok', true, 'disabled', coalesce(p_disabled, false));
 end $$;
 
+-- Atur pengumuman global untuk siswa. Boleh simpan dalam keadaan nonaktif
+-- (mis. untuk menyimpan draf) atau matikan tanpa menghapus isinya.
+create or replace function public.admin_save_announcement(
+  p_token uuid,
+  p_enabled boolean,
+  p_title text,
+  p_body text,
+  p_mode text,
+  p_ends_at timestamptz
+)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  v_enabled boolean := coalesce(p_enabled, false);
+  v_title text := trim(coalesce(p_title, ''));
+  v_body text := trim(coalesce(p_body, ''));
+  v_mode text := lower(trim(coalesce(p_mode, '')));
+begin
+  perform _admin(p_token);
+  if v_mode = '' then v_mode := 'daily'; end if;
+  if v_mode not in ('daily', 'always') then raise exception 'MODE_PENGUMUMAN_TIDAK_VALID'; end if;
+  if char_length(v_title) > 60 then raise exception 'JUDUL_PENGUMUMAN_TERLALU_PANJANG'; end if;
+  if char_length(v_body) > 300 then raise exception 'PENGUMUMAN_TERLALU_PANJANG'; end if;
+  if v_enabled and char_length(v_body) = 0 then raise exception 'PENGUMUMAN_KOSONG'; end if;
+  if v_enabled and p_ends_at is not null and p_ends_at <= now() then
+    raise exception 'TANGGAL_PENGUMUMAN_SUDAH_LEWAT';
+  end if;
+
+  update public.announcement
+     set enabled = v_enabled,
+         title = v_title,
+         body = v_body,
+         mode = v_mode,
+         ends_at = p_ends_at,
+         updated_at = now()
+   where id = true;
+  if not found then
+    insert into public.announcement(id, enabled, title, body, mode, ends_at, updated_at)
+    values (true, v_enabled, v_title, v_body, v_mode, p_ends_at, now());
+  end if;
+
+  return json_build_object('ok', true, 'enabled', v_enabled);
+end $$;
+
 create or replace function public.admin_delete_student(p_token uuid, p_student uuid)
 returns json language plpgsql security definer
 set search_path = public, extensions as $$
@@ -1200,7 +1376,11 @@ revoke execute on function public._admin(uuid)                       from public
 revoke execute on function public._gen_pass()                        from public, anon, authenticated;
 revoke execute on function public._validate_pass(text, text)         from public, anon, authenticated;
 revoke execute on function public._check_rate(uuid)                  from public, anon, authenticated;
-revoke execute on function public._reply_ref(bigint, uuid)            from public, anon, authenticated;
+revoke execute on function public._reply_ref(bigint, uuid, text)      from public, anon, authenticated;
+revoke execute on function public._msg_key()                          from public, anon, authenticated;
+revoke execute on function public._ensure_msg_key()                   from public, anon, authenticated;
+revoke execute on function public._enc(text, text)                    from public, anon, authenticated;
+revoke execute on function public._dec(text, text)                    from public, anon, authenticated;
 revoke execute on function public.bootstrap_admin(text)              from public, anon, authenticated;
 revoke execute on function public.configure_push(text, text)         from public, anon, authenticated;
 revoke execute on function public._realtime_notify(uuid, text, jsonb) from public, anon, authenticated;
@@ -1227,12 +1407,17 @@ grant execute on function public.app_favorite(uuid, uuid, boolean)       to anon
 grant execute on function public.app_react(uuid, uuid, bigint, text)     to anon, authenticated;
 grant execute on function public.app_push_save(uuid, text, text, text)  to anon, authenticated;
 grant execute on function public.app_push_delete(uuid, text)            to anon, authenticated;
+grant execute on function public.app_announcement(uuid)                 to anon, authenticated;
 grant execute on function public.admin_overview(uuid)                   to anon, authenticated;
 grant execute on function public.admin_add_students(uuid, text[])       to anon, authenticated;
 grant execute on function public.admin_start_reset(uuid, uuid)          to anon, authenticated;
 grant execute on function public.admin_reset_status(uuid, text)         to anon, authenticated;
 grant execute on function public.admin_set_disabled(uuid, uuid, boolean) to anon, authenticated;
+grant execute on function public.admin_save_announcement(uuid, boolean, text, text, text, timestamptz) to anon, authenticated;
 grant execute on function public.admin_delete_student(uuid, uuid)       to anon, authenticated;
+
+-- Buat kunci enkripsi pesan bila belum ada (tidak menimpa yang lama).
+select public._ensure_msg_key();
 
 notify pgrst, 'reload schema';
 

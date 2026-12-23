@@ -8,6 +8,7 @@ Website ringan (TypeScript + Vite, tanpa framework) dengan Supabase sebagai back
 3. Siswa A mengirim pesan ke B. B melihat pengirim sebagai julukan acak (mis. "Panda Rahasia"). B bisa membalas, A menerima balasannya, dan tidak ada yang tahu identitas lawan bicaranya. Tekan ikon bintang di header chat untuk menandai percakapan sebagai **Favorit**; di tab **Pesan** tersedia filter **Favorit** dan percakapan favorit diberi ikon bintang.
 4. **Lupa password?** Siswa minta admin. Admin cari nama siswa, tekan **Reset**, muncul **QR**. Siswa scan QR itu dengan kamera HP **dalam 3 menit**, lalu membuat password baru sendiri. Admin tidak pernah tahu password siswa.
 5. **Pertama kali buka?** Muncul tur singkat yang bisa dilewati: cara masuk, reset lewat QR, aturan satu akun satu perangkat, lalu panduan singkat halaman Pesan/Kirim Baru atau panel admin. Tur hanya muncul sekali per browser.
+6. **Ada info penting?** Admin bisa memasang **pengumuman** di halaman Pesan: sebagai popup yang muncul sekali sehari per siswa, atau banner yang selalu tampil. Contoh: "Web akan berakhir 19 Des 2027". Pengumuman bisa diberi tanggal berakhir atau ditampilkan tanpa batas waktu.
 
 ## Setup (±10 menit)
 
@@ -83,8 +84,16 @@ App ini sudah mendukung PWA + Web Push (`manifest.webmanifest`, `sw.js`, `src/pu
 2. **Tambah siswa**: tempel nama (satu per baris), klik **Buat akun**. Salin atau unduh CSV daftar username + password awal, lalu bagikan ke siswa. Password awal hanya tampil sekali.
 3. **Reset password siswa**: cari namanya di daftar, klik **Reset**, tunjukkan QR ke siswa. Layar admin menampilkan status: menunggu scan, sudah di-scan, selesai.
 4. **Nonaktifkan / aktifkan akun**: klik **Nonaktifkan** di daftar siswa. Siswa langsung keluar dari HP-nya dan tidak bisa login. Teman masih bisa mengirim chat ke akun itu. QR reset ditolak selama akun nonaktif; klik **Aktifkan** dulu untuk menyalakan lagi.
+5. **Pengumuman**: di kartu **Pengumuman**, klik **Buat pengumuman**, isi pengumuman (maks. 300 karakter), pilih cara tampil, atur tanggal berakhir bila perlu, lalu klik **Tayangkan**. Klik **Atur pengumuman** untuk mengubah (**Simpan**) atau menyembunyikan (**Matikan**).
 
 > QR berisi alamat website tempat admin membuka panel. Kalau admin membuka dari `localhost`, QR akan mengarah ke localhost dan tidak bisa dibuka HP siswa.
+
+## Pengumuman dari admin
+- **Sekali sehari**: popup muncul saat siswa membuka halaman Pesan, sekali per hari per siswa. Jika admin mengubah isi lalu menyimpan, popup muncul lagi pada hari yang sama. Menutup popup dengan **Mengerti** atau tombol ✕ menandai pengumuman sudah dibaca.
+- **Selalu tampil**: strip pengumuman muncul di bagian paling atas halaman Pesan dan tidak bisa ditutup siswa selama pengumuman aktif.
+- **Tanggal berakhir**: pengumuman berlaku sampai akhir hari tanggal yang dipilih (zona waktu perangkat admin). Setelah lewat, pengumuman otomatis tidak tampil dan kartu admin berstatus **Kedaluwarsa**. Tekan tombol ikon reset di samping tanggal untuk mengosongkan dan berlaku tanpa batas.
+- **Matikan**: menyembunyikan pengumuman dari siswa tanpa menghapus isi dan pengaturannya. Status di kartu admin menjadi **Nonaktif**.
+- Pengumuman tidak butuh notifikasi push; hanya tampil saat siswa membuka halaman Pesan.
 
 ## Gaya story
 Di sheet **Bagikan ke story** ada 3 gaya (Sticker, Catatan, Komik; pilihan terakhir diingat di perangkat), kolom **Nama di gambar** dan **Nama kelas** yang bisa diubah, serta opsi menyembunyikan keduanya. Tanda tangan di bawah nama kelas selalu bertuliskan "AnonTalk". Kode gambar ada di `src/share.ts`.
@@ -117,6 +126,7 @@ src/main.ts          titik masuk + routing (termasuk tautan reset QR)
 src/api.ts           panggilan ke Supabase (RPC) + pesan error
 src/realtime.ts      koneksi Supabase Realtime (channel privat per sesi)
 src/state.ts         state & penyimpanan sesi
+src/notice.ts        helper pengumuman (format tanggal, banner, popup, penanda harian)
 src/dom.ts           helper DOM, avatar inisial, toast, polling adaptif
 src/icons.ts         ikon SVG
 src/types.ts         tipe data
@@ -148,4 +158,6 @@ Kosongkan `DATA_EPOCH` (`""`) kalau fitur ini tidak diperlukan. Tombol **?** di 
 
 Geser gelembung lawan ke kanan, atau gelembung sendiri ke kiri (HP), sampai terasa getar, lepas, lalu tulis balasan. Geser balik sebelum lepas, tombol ✕, atau Esc membatalkan. Di desktop: klik gelembung lalu tombol panah balas. Mengetuk kutipan melompat ke pesan asli.
 
-**Urutan deploy:** jalankan ulang seluruh `supabase/schema.sql` di SQL Editor (menambah kolom `messages.reply_to`, parameter `p_reply_to` pada `app_post`, kolom `students.disabled`, dan fungsi `admin_set_disabled`) SEBELUM mengunggah frontend baru. Klien lama tetap jalan di database baru, tapi klien baru gagal kirim di database lama.
+**Urutan deploy:** jalankan ulang seluruh `supabase/schema.sql` di SQL Editor (menambah kolom `messages.reply_to`, parameter `p_reply_to` pada `app_post`, kolom `students.disabled`, fungsi `admin_set_disabled`, serta tabel `announcement` dan fungsi `app_announcement`/`admin_save_announcement`) SEBELUM mengunggah frontend baru. Klien lama tetap jalan di database baru, tapi klien baru gagal kirim di database lama.
+
+**Urutan deploy pengumuman:** jalankan ulang `supabase/schema.sql` di SQL Editor SEBELUM mengunggah frontend baru. Tanpa itu, pengumuman tidak bisa disimpan dan tidak tampil ke siswa.

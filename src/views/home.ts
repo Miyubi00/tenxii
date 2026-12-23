@@ -2,11 +2,12 @@ import { call, errMsg } from "../api";
 import { avatar, btn, emptyState, h, mount, openSheet, poll, setChildren, sheetHead, skeletonList, stopPoll, timeAgo, toast, type Poller } from "../dom";
 import { clearDraft, loadDraft, saveDraft } from "../draft";
 import { icon } from "../icons";
+import { activeNotice, markNoticeSeen, noticeBanner, noticeSeenToday, openNoticePopup } from "../notice";
 import { setRealtimeHandler } from "../realtime";
 import { getPushState, maybeAskPush, openPushSheet, type PushState } from "../push";
 import { state, store, views } from "../state";
 import { TOUR_KEYS, tourOnce, type TourStep } from "../tour";
-import type { InboxItem, Student } from "../types";
+import type { AppNotice, InboxItem, Notice, Student } from "../types";
 import { topbar } from "./common";
 
 const HOME_TOUR: TourStep[] = [
@@ -150,8 +151,38 @@ export function viewHome(): void {
 
   const bar = topbar("Halo, " + (me.name.split(" ")[0] ?? me.name), bellBtn);
   bar.dataset.tour = "home-top";
+  const noticeSlot = h("div", { class: "notice-slot" });
   const tabs = h("div", { class: "tabs", "data-tour": "home-tabs" }, tabInbox, tabNew);
-  mount(bar, pushHint, tabs, body);
+  mount(h("div", { class: "home" }, noticeSlot, bar, pushHint, tabs, body));
+
+  let notice: Notice | null = null;
+  function maybeShowDailyNotice(tries = 0): void {
+    if (state.view !== "home" || !notice || notice.mode !== "daily") return;
+    if (noticeSeenToday(me.id, notice)) return;
+    if (document.querySelector(".sheet, .tour, .pushask, .confirm")) {
+      if (tries < 12) {
+        window.setTimeout(() => {
+          if (state.view === "home") maybeShowDailyNotice(tries + 1);
+        }, 1800);
+      }
+      return;
+    }
+    const current = notice;
+    openNoticePopup(current, () => {
+      markNoticeSeen(me.id, current);
+      maybeHomeTour();
+      maybeSearchTour();
+    });
+  }
+  void call<AppNotice>("app_announcement")
+    .then((res) => {
+      if (state.view !== "home") return;
+      notice = activeNotice(res);
+      if (!notice) return;
+      if (notice.mode === "always") setChildren(noticeSlot, noticeBanner(notice));
+      else maybeShowDailyNotice();
+    })
+    .catch(() => undefined);
 
   type KindFilter = typeof state.inboxFilter;
   const savedFilter: KindFilter = state.inboxFilter;

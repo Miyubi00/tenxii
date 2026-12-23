@@ -33,6 +33,11 @@ export const ERR: Record<string, string> = {
   PUSH_ENDPOINT_TIDAK_VALID: "Browser ini tidak memberi alamat notifikasi yang valid.",
   PUSH_KUNCI_TIDAK_VALID: "Kunci notifikasi tidak valid. Coba ulangi lagi.",
   REAKSI_TIDAK_VALID: "Reaksi tidak valid.",
+  MODE_PENGUMUMAN_TIDAK_VALID: "Pilih cara tampil pengumuman.",
+  JUDUL_PENGUMUMAN_TERLALU_PANJANG: "Judul pengumuman maksimal 60 karakter.",
+  PENGUMUMAN_TERLALU_PANJANG: "Isi pengumuman maksimal 300 karakter.",
+  PENGUMUMAN_KOSONG: "Isi pengumuman dulu sebelum ditayangkan.",
+  TANGGAL_PENGUMUMAN_SUDAH_LEWAT: "Tanggal berakhir sudah lewat. Pilih tanggal lain atau kosongkan.",
 };
 
 export const cfg: Partial<AppConfig> = window.APP_CONFIG ?? {};

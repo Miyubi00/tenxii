@@ -731,3 +731,116 @@ h1,h2,h3{font-weight:800;line-height:1.15}
 .rxreply{border-left:2px solid rgba(28,27,51,.18);border-radius:0 50% 50% 0;margin-left:2px}
 .rxreply .ic{width:20px;height:20px}
 @media (prefers-reduced-motion:reduce){.replybar{animation:none}.bubble.flash{animation:none;outline:3px solid var(--pink);outline-offset:3px}}
+
+/* ---------- pengumuman admin ---------- */
+.notice-slot:empty{display:none}
+.notice-banner{
+  display:flex;align-items:center;gap:8px;margin:0;padding:8px 10px;
+  background:#fff3c4;border:2px solid var(--ink);border-radius:13px;box-shadow:2px 2px 0 var(--ink);
+}
+.notice-slot .notice-banner{
+  margin:0 -16px;padding:calc(7px + env(safe-area-inset-top)) 16px 7px;
+  background:var(--yellow);border:0;border-bottom:2px solid var(--ink);border-radius:0;box-shadow:none;
+}
+.notice-slot .notice-ic{width:24px;height:24px;background:#fff;border:2px solid var(--ink);border-radius:8px}
+.notice-slot .notice-ic .ic{width:13px;height:13px}
+.notice-slot .notice-until{color:rgba(28,27,51,.72)}
+.notice-ic{flex:none;width:28px;height:28px;display:grid;place-items:center;background:var(--yellow);border:2px solid var(--ink);border-radius:9px}
+.notice-ic .ic{width:15px;height:15px}
+.notice-tx{flex:1;min-width:0;font-size:.82rem;line-height:1.42;overflow-wrap:anywhere}
+.notice-body{display:inline;margin:0;font-weight:700;white-space:pre-wrap;overflow-wrap:anywhere}
+.notice-until{display:inline;font-size:.72rem;font-weight:700;color:var(--soft);line-height:inherit}
+.notice-until::before{content:"·";margin:0 5px;color:var(--soft)}
+
+.sheet .card.notice-sheet{padding-top:26px}
+.notice-pop-x{position:absolute;top:12px;right:12px;width:36px;height:36px;background:#fff;border:2px solid rgba(28,27,51,.25);border-radius:12px}
+.notice-pop-x:hover{border-color:var(--ink);background:#f4efe0}
+.notice-pop-x .ic{width:18px;height:18px}
+.notice-pop-ic{width:56px;height:56px;display:grid;place-items:center;margin-bottom:12px;background:var(--yellow);border:3px solid var(--ink);border-radius:18px;box-shadow:2px 2px 0 var(--ink)}
+.notice-pop-ic .ic{width:28px;height:28px}
+.notice-pop-title{margin:0 0 6px;font-size:1.35rem;line-height:1.2}
+.notice-pop-body{font-size:.96rem;font-weight:600;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.notice-pop-until{display:inline-block;margin-top:10px;padding:4px 10px;border:2px solid var(--ink);border-radius:99px;background:#fff3c4;font-size:.75rem;font-weight:800;line-height:1.35}
+.notice-pop-ok{margin-top:16px}
+
+.announce-head{margin-bottom:6px}
+.announce-head h3{margin-bottom:0}
+.announce-card .lead{margin-bottom:12px;font-size:.88rem;line-height:1.42}
+.notice-preview{margin:0 0 12px}
+.notice-preview .notice-banner{margin:0}
+.notice-preview .notice-ic{background:var(--yellow)}
+
+.sheet .card.notice-admin-sheet{padding-top:24px}
+.notice-admin-sheet .sheet-head{margin-bottom:10px}
+.notice-admin-sheet .sheet-head h3{font-size:1.25rem}
+.notice-admin-sheet .field{margin-bottom:10px}
+.notice-admin-sheet .field>span,.notice-admin-sheet .field>.field-label{display:block;font-size:.8rem;margin-bottom:4px}
+.notice-bodywrap{position:relative}
+.notice-bodywrap .textarea{padding-bottom:28px}
+.notice-admin-sheet .notice-bodywrap .textarea{min-height:84px;padding:9px 10px 25px;border-width:2px;border-radius:12px;font-size:.92rem}
+.notice-bodywrap .count{position:absolute;right:14px;bottom:10px;margin:0;pointer-events:none}
+.notice-admin-sheet .notice-bodywrap .count{right:10px;bottom:7px;font-size:.68rem}
+.notice-modes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.notice-mode{position:relative;display:block;min-width:0;cursor:pointer}
+.notice-mode input{position:absolute;width:1px;height:1px;margin:0;opacity:0;pointer-events:none}
+.nm-box{
+  display:flex;align-items:center;gap:6px;height:100%;padding:8px;background:#fff;
+  border:2px solid rgba(28,27,51,.28);border-radius:12px;transition:background .12s,border-color .12s,box-shadow .12s;
+}
+.notice-mode input:checked + .nm-box{border-color:var(--ink);background:#fff3c4;box-shadow:2px 2px 0 var(--ink)}
+.notice-mode input:focus-visible + .nm-box{outline:3px dashed var(--blue);outline-offset:2px}
+.nm-ic{flex:none;width:26px;height:26px;display:grid;place-items:center;background:var(--yellow);border:2px solid var(--ink);border-radius:8px}
+.nm-ic .ic{width:14px;height:14px}
+.nm-tx{min-width:0}
+.nm-tx b{display:block;font-size:.79rem;font-weight:800;line-height:1.2;overflow-wrap:anywhere}
+.notice-date-row{display:flex;align-items:center;gap:8px}
+.notice-date-row .input{flex:1;min-width:0;padding:8px 10px;border-width:2px;border-radius:12px;font-size:.9rem}
+.notice-date-row .btn{flex:none}
+.notice-date-row .notice-date-reset{width:40px;height:40px;padding:0;border-width:2px;border-color:var(--ink);border-radius:12px;background:#fff;box-shadow:none}
+.notice-date-reset .ic{width:18px;height:18px}
+.notice-date-reset:hover{background:#fff3c4}
+.notice-date-reset:active{transform:none;background:#f4efe0}
+.notice-form-actions{display:flex;flex-direction:column;gap:8px;margin-top:2px}
+.notice-form-actions .btn{width:100%;padding:9px 12px;border-width:2px;border-radius:12px;box-shadow:2px 2px 0 var(--ink);font-size:.92rem}
+.notice-form-actions .btn.ghost{box-shadow:none}
+.notice-form-actions .btn .ic{width:17px;height:17px}
+@media (max-width:300px){
+  .notice-modes{grid-template-columns:1fr}
+}
+
+/* Tombol & kontrol home lebih ringkas di layar HP. */
+@media (max-width:480px){
+  .home .topbar .iconbtn{width:38px;height:38px}
+  .home .topbar .iconbtn .ic{width:22px;height:22px}
+  .home .tabs{gap:7px;margin:4px 0 12px}
+  .home .tab{padding:9px 8px;gap:7px;border-width:2px;border-radius:13px;font-size:.9rem}
+  .home .tab .ic{width:17px;height:17px}
+  .home .tab.on{border-width:3px;box-shadow:2px 2px 0 var(--ink)}
+  .home .tab .dot{top:-9px;right:-5px;min-width:22px;height:22px;border-width:2px;font-size:.69rem}
+  .home .tools{gap:8px;margin-bottom:12px;padding-bottom:12px}
+  .home .tools .search{padding:10px 12px;border-width:2px;border-radius:12px;font-size:.9rem}
+  .home .home-filters{padding:1px 2px 4px 0;gap:6px}
+  .home .home-filters .filter{padding:6px 11px;gap:5px;border-width:2px;box-shadow:2px 2px 0 rgba(28,27,51,.14);font-size:.79rem}
+  .home .home-filters .filter .n{min-width:18px;padding:0 5px;line-height:17px;font-size:.71rem}
+  .home .empty > .btn:not(.small){margin-top:12px;padding:11px 17px;border-width:2px;box-shadow:2px 2px 0 var(--ink);font-size:.94rem}
+}
+
+/* Tombol & kontrol panel admin lebih ringkas di layar HP. */
+@media (max-width:480px){
+  .admin-topbar{gap:6px;padding:10px 0 8px}
+  .admin-topbar h2{font-size:1.25rem}
+  .admin-topbar .iconbtn{width:36px;height:36px}
+  .admin-topbar .iconbtn .ic{width:20px;height:20px}
+  .admin-topbar .btn.icononly{width:36px;height:36px;padding:0;border-width:2px;border-radius:12px;box-shadow:none}
+  .admin-topbar .btn.icononly .ic{width:18px;height:18px}
+  .admin .btn:not(.small){padding:10px 14px;border-width:2px;border-radius:12px;box-shadow:2px 2px 0 var(--ink);font-size:.9rem}
+  .admin .btn.ghost:not(.small){box-shadow:none}
+  .admin .btn:not(.small) .ic{width:18px;height:18px}
+  .admin .srow .btn.icononly{width:36px;height:36px}
+  .admin .srow .btn.icononly .ic{width:18px;height:18px}
+  .admin .tools{gap:8px;margin-bottom:12px;padding-bottom:12px}
+  .admin .tools .input{padding:10px 12px;border-width:2px;border-radius:12px;font-size:.9rem}
+  .admin .home-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;width:100%;overflow-x:visible;padding:1px 2px 4px 0;border-radius:16px}
+  .admin .home-filters .filter{width:100%;padding:5px 8px;gap:4px;border-width:2px;box-shadow:1.5px 1.5px 0 rgba(28,27,51,.14);font-size:.76rem}
+  .admin .home-filters .filter .n{min-width:17px;padding:0 5px;line-height:16px;font-size:.68rem}
+}

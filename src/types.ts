@@ -94,6 +94,34 @@ export interface AdminStudent {
 export interface Overview {
   stats: { students: number; conversations: number; messages: number };
   students: AdminStudent[];
+  announcement: Announcement;
+}
+
+export type NoticeMode = "daily" | "always";
+
+/** Data pengumuman yang dikirim app_announcement ke siswa. */
+export type AppNotice =
+  | {
+      active: true;
+      body: string;
+      mode: NoticeMode;
+      ends_at: string | null;
+      updated_at: string;
+    }
+  | { active: false };
+
+/** Pengumuman global yang ditampilkan di halaman Pesan. */
+export interface Notice {
+  body: string;
+  mode: NoticeMode;
+  ends_at: string | null;
+  updated_at: string;
+}
+
+/** Konfigurasi pengumuman untuk admin (admin_overview). */
+export interface Announcement extends Notice {
+  enabled: boolean;
+  active: boolean;
 }
 
 export interface ResetStart {

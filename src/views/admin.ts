@@ -1,9 +1,10 @@
 import { call, errMsg } from "../api";
 import { avatar, btn, confirmDialog, emptyState, h, loader, mount, openSheet, setChildren, sheetHead, stopPoll, toast } from "../dom";
 import { icon } from "../icons";
+import { inputDateToIso, isoToInputDate, localDateInput, noticeBanner } from "../notice";
 import { state } from "../state";
 import { TOUR_KEYS, tourOnce, type TourStep } from "../tour";
-import type { AdminStudent, Cred, Overview, ResetStart, ResetState } from "../types";
+import type { AdminStudent, Announcement, Cred, NoticeMode, Overview, ResetStart, ResetState } from "../types";
 import { topbar } from "./common";
 
 const ADMIN_TOUR: TourStep[] = [
@@ -204,7 +205,9 @@ export async function viewAdmin(): Promise<void> {
   document.title = "Panel Admin";
   const body = h("div", { class: "admin" }, loader());
   const refresh = btn("Segarkan", { cls: "ghost small icononly", icon: "refresh", title: "Segarkan data", onclick: () => void load().catch((e) => toast(errMsg(e), "bad")) });
-  mount(topbar("Panel Admin", refresh), body);
+  const bar = topbar("Panel Admin", refresh);
+  bar.classList.add("admin-topbar");
+  mount(bar, body);
 
   let students: AdminStudent[] = [];
   let query = "";
@@ -230,6 +233,153 @@ export async function viewAdmin(): Promise<void> {
 
   async function load(): Promise<void> {
     draw(await call<Overview>("admin_overview"));
+  }
+
+  function openAnnouncementSheet(a: Announcement): void {
+    const m = openSheet({ label: "Atur pengumuman", cls: "notice-admin-sheet" });
+    const close = (): void => m.close();
+    const bodyIn = h("textarea", {
+      class: "textarea", maxlength: 300, placeholder: "Tulis pengumuman…", "aria-label": "Isi pengumuman",
+    });
+    bodyIn.value = a.body;
+    const count = h("div", { class: "count" }, bodyIn.value.length + "/300");
+    bodyIn.addEventListener("input", () => {
+      count.textContent = bodyIn.value.length + "/300";
+    });
+
+    const dailyInput = h("input", { type: "radio", name: "notice-mode", value: "daily", checked: a.mode === "daily" });
+    const alwaysInput = h("input", { type: "radio", name: "notice-mode", value: "always", checked: a.mode === "always" });
+    const modeCard = (input: HTMLInputElement, iconName: "megaphone" | "eye", title: string): HTMLElement =>
+      h(
+        "label",
+        { class: "notice-mode" },
+        input,
+        h(
+          "span",
+          { class: "nm-box" },
+          h("span", { class: "nm-ic", "aria-hidden": "true" }, icon(iconName)),
+          h("span", { class: "nm-tx" }, h("b", null, title)),
+        ),
+      );
+
+    const dateIn = h("input", {
+      class: "input", type: "date", id: "notice-ends-at", min: localDateInput(), value: isoToInputDate(a.ends_at),
+    });
+    const clearDate = btn("Kosongkan tanggal berakhir", {
+      cls: "ghost icononly notice-date-reset", icon: "refresh", title: "Kosongkan tanggal berakhir",
+      onclick: () => { dateIn.value = ""; dateIn.focus(); },
+    });
+    clearDate.setAttribute("aria-label", "Kosongkan tanggal berakhir");
+
+    const save = btn(a.enabled ? "Simpan" : "Tayangkan", { cls: "pink block", icon: "megaphone" });
+    const off = a.enabled ? btn("Matikan", { cls: "ghost block", icon: "power" }) : null;
+    let busy = false;
+
+    const send = async (enabled: boolean, okMsg: string): Promise<void> => {
+      if (busy) return;
+      const body = bodyIn.value.trim();
+      const mode: NoticeMode = dailyInput.checked ? "daily" : "always";
+      if (enabled && !body) {
+        toast("Isi pengumuman dulu", "bad");
+        bodyIn.focus();
+        return;
+      }
+      const endsAt = inputDateToIso(dateIn.value);
+      if (dateIn.value && !endsAt) {
+        toast("Tanggal berakhir tidak valid.", "bad");
+        dateIn.focus();
+        return;
+      }
+      if (enabled && endsAt && new Date(endsAt).getTime() <= Date.now()) {
+        toast("Tanggal berakhir sudah lewat.", "bad");
+        dateIn.focus();
+        return;
+      }
+      busy = true;
+      save.disabled = true;
+      if (off) off.disabled = true;
+      try {
+        await call("admin_save_announcement", {
+          p_enabled: enabled,
+          p_title: "",
+          p_body: body,
+          p_mode: mode,
+          p_ends_at: endsAt,
+        });
+        close();
+        toast(okMsg, "good");
+        await load().catch((e) => toast(errMsg(e), "bad"));
+      } catch (e) {
+        toast(errMsg(e), "bad");
+        busy = false;
+        save.disabled = false;
+        if (off) off.disabled = false;
+      }
+    };
+    save.addEventListener("click", () => void send(true, a.enabled ? "Pengumuman diperbarui" : "Pengumuman ditayangkan"));
+    off?.addEventListener("click", () => {
+      void (async () => {
+        const yes = await confirmDialog("Pengumuman disembunyikan dari siswa. Isi tetap tersimpan.", {
+          title: "Matikan pengumuman?", ok: "Matikan", danger: true,
+        });
+        if (yes) await send(false, "Pengumuman dimatikan");
+      })();
+    });
+
+    m.card.append(
+      sheetHead({ title: "Atur pengumuman", onClose: close }),
+      h(
+        "label",
+        { class: "field" },
+        h("span", null, "Isi pengumuman"),
+        h("div", { class: "notice-bodywrap" }, bodyIn, count),
+      ),
+      h(
+        "div",
+        { class: "field" },
+        h("span", null, "Cara tampil"),
+        h(
+          "div",
+          { class: "notice-modes", role: "radiogroup", "aria-label": "Cara tampil pengumuman" },
+          modeCard(dailyInput, "megaphone", "Sekali sehari"),
+          modeCard(alwaysInput, "eye", "Selalu tampil"),
+        ),
+      ),
+      h(
+        "div",
+        { class: "field" },
+        h("label", { class: "field-label", for: "notice-ends-at" }, "Tanggal berakhir"),
+        h("div", { class: "notice-date-row" }, dateIn, clearDate),
+      ),
+      h("div", { class: "notice-form-actions" }, save, off),
+    );
+    bodyIn.focus();
+  }
+
+  function announcementCard(a: Announcement): HTMLElement {
+    const status = a.active ? "Tayang" : a.enabled ? "Kedaluwarsa" : "Nonaktif";
+    const info = a.active
+      ? a.mode === "daily"
+        ? "Popup sekali sehari di halaman Pesan."
+        : "Banner di halaman Pesan."
+      : a.enabled
+        ? "Masa tayang sudah lewat."
+        : "Tidak ditampilkan ke siswa.";
+    const preview = a.body.trim()
+      ? h("div", { class: "notice-preview" }, noticeBanner({
+          body: a.body, mode: a.mode, ends_at: a.ends_at, updated_at: a.updated_at,
+        }))
+      : null;
+    return h(
+      "div",
+      { class: "section card announce-card" },
+      h("div", { class: "card-head announce-head" }, h("h3", null, "Pengumuman"), h("span", { class: "badge" + (a.active ? " in" : "") }, status)),
+      h("p", { class: "muted lead" }, info),
+      preview,
+      btn(a.body.trim() ? "Atur pengumuman" : "Buat pengumuman", {
+        cls: "ghost block announce-edit", icon: "megaphone", onclick: () => openAnnouncementSheet(a),
+      }),
+    );
   }
 
   /** Sheet aksi per siswa: tombol jadi lega dan daftar tetap ringkas. */
@@ -334,6 +484,9 @@ export async function viewAdmin(): Promise<void> {
 
   function draw(d: Overview): void {
     students = d.students;
+    const announcement: Announcement = d.announcement ?? {
+      enabled: false, active: false, title: "", body: "", mode: "daily", ends_at: null, updated_at: "",
+    };
     const names = h("textarea", { class: "textarea", placeholder: "Satu nama per baris:\nBudi Santoso\nSiti Aminah", "aria-label": "Daftar nama siswa" });
     const add = btn("Buat akun", { cls: "pink block", icon: "plus" });
     add.addEventListener("click", async () => {
@@ -401,6 +554,7 @@ export async function viewAdmin(): Promise<void> {
         h("div", { class: "gap" }),
         add,
       ),
+      announcementCard(announcement),
       h("div", { class: "section" }, h("h3", null, "Daftar siswa"), tools, list),
       h("div", { class: "gap-lg" }),
     );
