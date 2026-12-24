@@ -24,7 +24,8 @@ jobs:
             echo "Buka Settings > Secrets and variables > Actions, lalu tambahkan."
             exit 1
           fi
-          url="${SUPABASE_URL:-https://obaoqzyaaqrghrzkxrnk.supabase.co}"
+          # Default: project production. Ganti lewat secret SUPABASE_URL kalau perlu.
+          url="${SUPABASE_URL:-https://xnrewbfgucixcugisoaa.supabase.co}"
           code=$(curl -sS -o body.txt -w "%{http_code}" \
             -H "apikey: $SUPABASE_ANON_KEY" \
             -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
