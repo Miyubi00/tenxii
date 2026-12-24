@@ -26,6 +26,7 @@ export const ERR: Record<string, string> = {
   PENERIMA_TIDAK_ADA: "Penerima tidak ditemukan.",
   TIDAK_BISA_KE_DIRI_SENDIRI: "Tidak bisa kirim ke diri sendiri.",
   BUKAN_ADMIN: "Khusus admin.",
+  CHAT_TIDAK_DIIZINKAN: "Akun admin ini tidak punya izin untuk membuka halaman Pesan.",
   DAFTAR_KOSONG: "Daftar nama masih kosong.",
   TERLALU_BANYAK: "Maksimal 100 nama sekali tambah.",
   SISWA_TIDAK_ADA: "Siswa tidak ditemukan.",

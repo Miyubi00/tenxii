@@ -14,6 +14,10 @@ export const state = {
   convId: null as string | null,
 };
 
+export function canUseAdminChat(me: Me | null | undefined): boolean {
+  return Boolean(me?.is_admin && me.can_anon_chat);
+}
+
 export const LS_TOKEN = "sk_token";
 export const SS_RESET = "sk_reset";
 

@@ -1,7 +1,7 @@
 import { call, cfg, errMsg, rpc } from "./api";
 import { btn, h, openSheet, sheetHead, toast } from "./dom";
 import { icon } from "./icons";
-import { state, store } from "./state";
+import { canUseAdminChat, state, store } from "./state";
 import { TOUR_KEYS } from "./tour";
 
 export type PushState =
@@ -171,7 +171,7 @@ async function saveSubscription(sub: PushSubscription): Promise<void> {
 
 /** Pastikan langganan yang sudah aktif di browser tersinkron ke token sesi terbaru. */
 export async function syncPushSubscription(): Promise<void> {
-  if (!state.token || !state.me || state.me.is_admin || state.me.must_change) return;
+  if (!state.token || !state.me || (state.me.is_admin && !canUseAdminChat(state.me)) || state.me.must_change) return;
   if (!isPushSupported() || !vapidKey() || Notification.permission !== "granted") return;
 
   const reg = await getActiveRegistration();
@@ -408,7 +408,7 @@ let askOpen = false;
 export async function maybeAskPush(): Promise<void> {
   if (askOpen || store.get(ASK_KEY) === "1") return;
   const busy = (): boolean => document.hidden || !!document.querySelector(".tour, .sheet, .confirm, .pushask");
-  if (busy() || !state.me || state.me.is_admin) return;
+  if (busy() || !state.me || (state.me.is_admin && !canUseAdminChat(state.me))) return;
   const st = await getPushState();
   if (st !== "off" || busy()) return;
 

@@ -2,3 +2,8 @@ node_modules
 dist
 
 supabase/.temp
+
+# Berkas lokal: arsip rilis, skrip migrasi berisi kredensial, SQL sekali pakai
+*.zip
+migrasi-supabase.sh
+supabase/enkripsi-pesan-lama.sql

@@ -1,7 +1,7 @@
 import { rpc } from "../api";
 import { avatar, btn, confirmDialog, h, stopPoll } from "../dom";
 import { clearAllDrafts } from "../draft";
-import { icon } from "../icons";
+import { icon, type IconName } from "../icons";
 import { detachPushOnLogout } from "../push";
 import { LS_TOKEN, state, store, views } from "../state";
 
@@ -51,6 +51,14 @@ export function topbar(title: string, ...extra: (HTMLElement | null)[]): HTMLEle
       },
       icon("logout"),
     ),
+  );
+}
+
+export function viewSwitch(iconName: IconName, title: string, onclick: () => void): HTMLButtonElement {
+  return h(
+    "button",
+    { class: "view-switch", type: "button", title, "aria-label": title, onclick },
+    icon(iconName),
   );
 }
 

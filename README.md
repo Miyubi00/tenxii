@@ -9,6 +9,7 @@ Website ringan (TypeScript + Vite, tanpa framework) dengan Supabase sebagai back
 4. **Lupa password?** Siswa minta admin. Admin cari nama siswa, tekan **Reset**, muncul **QR**. Siswa scan QR itu dengan kamera HP **dalam 3 menit**, lalu membuat password baru sendiri. Admin tidak pernah tahu password siswa.
 5. **Pertama kali buka?** Muncul tur singkat yang bisa dilewati: cara masuk, reset lewat QR, aturan satu akun satu perangkat, lalu panduan singkat halaman Pesan/Kirim Baru atau panel admin. Tur hanya muncul sekali per browser.
 6. **Ada info penting?** Admin bisa memasang **pengumuman** di halaman Pesan: sebagai popup yang muncul sekali sehari per siswa, atau banner yang selalu tampil. Contoh: "Web akan berakhir 19 Des 2027". Pengumuman bisa diberi tanggal berakhir atau ditampilkan tanpa batas waktu.
+7. **Admin ikut chat?** Admin yang diberi izin `can_anon_chat` lewat SQL bisa berpindah dari **Panel Admin** ke halaman **Pesan** dengan tombol switch di bagian atas. Ia bisa memilih siswa dan memulai percakapan; siswa melihat admin sebagai julukan anonim biasa dan bisa membalas. Siswa tidak bisa memulai chat ke admin, dan admin lain tanpa izin tetap hanya melihat Panel Admin.
 
 ## Setup (±10 menit)
 
@@ -19,6 +20,11 @@ Website ringan (TypeScript + Vite, tanpa framework) dengan Supabase sebagai back
    ```sql
    select public.bootstrap_admin('PASSWORD-ADMIN-KAMU');
    ```
+   Opsional, agar admin utama bisa ikut memakai halaman Pesan (default-nya mati):
+   ```sql
+   update public.students set can_anon_chat = true where username = 'admin';
+   ```
+   Ganti `true` menjadi `false` untuk mencabut izin. Hanya admin dengan flag ini yang melihat tombol switch **Admin ↔ Pesan**.
 4. **Project Settings > API**: salin **Project URL** dan key **anon / publishable**.
 
 ### Sudah pernah memakai versi sebelumnya (login dengan PIN)?
@@ -95,6 +101,13 @@ App ini sudah mendukung PWA + Web Push (`manifest.webmanifest`, `sw.js`, `src/pu
 - **Matikan**: menyembunyikan pengumuman dari siswa tanpa menghapus isi dan pengaturannya. Status di kartu admin menjadi **Nonaktif**.
 - Pengumuman tidak butuh notifikasi push; hanya tampil saat siswa membuka halaman Pesan.
 
+## Chat anonim untuk admin
+- Izin diatur per akun admin lewat kolom `students.can_anon_chat`. Buka **SQL Editor**, lalu jalankan `update public.students set can_anon_chat = true where username = 'admin';` (sesuaikan username admin). Untuk mencabut, ganti `true` menjadi `false`.
+- Admin berizin melihat tombol ikon pesan di Panel Admin (badge merah muncul saat ada pesan baru), dan tombol ikon perisai di halaman Pesan untuk kembali. Di halaman Pesan, admin memakai tab **Kirim Baru** untuk memilih siswa dan memulai chat, lalu membalas dari tab **Pesan** seperti siswa biasa.
+- Admin berizin juga bisa mengaktifkan notifikasi push seperti siswa, supaya tahu saat ada balasan baru.
+- Bagi siswa, admin berizin tampil sebagai julukan anonim biasa dan tidak bisa dibedakan dari pengirim anonim lain. Siswa juga tidak bisa memulai percakapan baru ke akun admin; percakapan hanya dimulai dari sisi admin.
+- Izin juga dicek di server pada semua fungsi chat. Admin tanpa izin yang mencoba memanggil fungsi chat langsung akan ditolak, bukan hanya disembunyikan tombolnya di tampilan.
+
 ## Gaya story
 Di sheet **Bagikan ke story** ada 3 gaya (Sticker, Catatan, Komik; pilihan terakhir diingat di perangkat), kolom **Nama di gambar** dan **Nama kelas** yang bisa diubah, serta opsi menyembunyikan keduanya. Tanda tangan di bawah nama kelas selalu bertuliskan "AnonTalk". Kode gambar ada di `src/share.ts`.
 
@@ -108,6 +121,7 @@ Di sheet **Bagikan ke story** ada 3 gaya (Sticker, Catatan, Komik; pilihan terak
 - Database terkunci (RLS). Browser hanya bisa memanggil fungsi yang tidak pernah mengembalikan identitas pengirim ke penerima.
 - Realtime memakai channel privat `session:<token>` dengan izin baca yang dicek ke tabel sesi. Sinyal yang dikirim hanya berisi ID percakapan (bukan isi pesan atau identitas), lalu data diambil lewat RPC.
 - Batas 30 pesan per menit per siswa, maksimal 1000 karakter per pesan.
+- Akses chat admin memakai flag `students.can_anon_chat` dan dicek di server melalui `_require_chat`. Admin tanpa izin tidak bisa membaca daftar siswa, inbox, percakapan, atau mengirim pesan lewat RPC chat.
 
 ### Soal anonimitas (jujur ya)
 Anonim di antara siswa, bukan terhadap pemilik project. Database menyimpan siapa mengirim ke siapa, jadi siapa pun yang punya akses dashboard Supabase (yaitu kamu) secara teknis bisa melihatnya lewat Table Editor. Sebaiknya jangan dibuka demi kepercayaan teman sekelas.
@@ -161,3 +175,5 @@ Geser gelembung lawan ke kanan, atau gelembung sendiri ke kiri (HP), sampai tera
 **Urutan deploy:** jalankan ulang seluruh `supabase/schema.sql` di SQL Editor (menambah kolom `messages.reply_to`, parameter `p_reply_to` pada `app_post`, kolom `students.disabled`, fungsi `admin_set_disabled`, serta tabel `announcement` dan fungsi `app_announcement`/`admin_save_announcement`) SEBELUM mengunggah frontend baru. Klien lama tetap jalan di database baru, tapi klien baru gagal kirim di database lama.
 
 **Urutan deploy pengumuman:** jalankan ulang `supabase/schema.sql` di SQL Editor SEBELUM mengunggah frontend baru. Tanpa itu, pengumuman tidak bisa disimpan dan tidak tampil ke siswa.
+
+**Urutan deploy chat admin:** jalankan ulang `supabase/schema.sql` di SQL Editor SEBELUM mengunggah frontend baru. Skema baru menambahkan kolom `students.can_anon_chat` (default `false`), helper `_require_chat`, dan field `can_anon_chat` di respons login/`app_me`. Setelah itu, aktifkan izin untuk admin yang dipilih lewat SQL seperti di bagian **Chat anonim untuk admin**. Frontend baru tetap bisa dipakai admin biasa meski flag belum diaktifkan; halaman Pesan baru terbuka setelah flag bernilai `true`.

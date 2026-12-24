@@ -5,7 +5,7 @@ import { applyDataEpoch } from "./epoch";
 import { initNetBar } from "./netbar";
 import { connectRealtime, disconnectRealtime, setRealtimeHandler } from "./realtime";
 import { initPush, syncPushSubscription } from "./push";
-import { LS_TOKEN, state, store, views } from "./state";
+import { canUseAdminChat, LS_TOKEN, state, store, views } from "./state";
 import type { Me } from "./types";
 import { viewAdmin } from "./views/admin";
 import { viewChat } from "./views/chat";
@@ -112,7 +112,7 @@ async function route(): Promise<void> {
 
   if (me.is_admin) {
     if (hash === ADMIN_HASH) return void viewAdmin();
-    return replaceRoute(ADMIN_HASH);
+    if (!canUseAdminChat(me)) return replaceRoute(ADMIN_HASH);
   }
 
   if (hash === NEW_HASH) {

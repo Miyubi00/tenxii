@@ -5,10 +5,10 @@ import { icon } from "../icons";
 import { activeNotice, markNoticeSeen, noticeBanner, noticeSeenToday, openNoticePopup } from "../notice";
 import { setRealtimeHandler } from "../realtime";
 import { getPushState, maybeAskPush, openPushSheet, type PushState } from "../push";
-import { state, store, views } from "../state";
+import { canUseAdminChat, state, store, views } from "../state";
 import { TOUR_KEYS, tourOnce, type TourStep } from "../tour";
 import type { AppNotice, InboxItem, Notice, Student } from "../types";
-import { topbar } from "./common";
+import { topbar, viewSwitch } from "./common";
 
 const HOME_TOUR: TourStep[] = [
   {
@@ -149,11 +149,12 @@ export function viewHome(): void {
     tourOnce(TOUR_KEYS.push, pushTour(st));
   });
 
-  const bar = topbar("Halo, " + (me.name.split(" ")[0] ?? me.name), bellBtn);
+  const adminBtn = canUseAdminChat(me) ? viewSwitch("shield", "Buka Panel Admin", () => views.admin()) : null;
+  const bar = topbar("Halo, " + (me.name.split(" ")[0] ?? me.name), bellBtn, adminBtn);
   bar.dataset.tour = "home-top";
   const noticeSlot = h("div", { class: "notice-slot" });
   const tabs = h("div", { class: "tabs", "data-tour": "home-tabs" }, tabInbox, tabNew);
-  mount(h("div", { class: "home" }, noticeSlot, bar, pushHint, tabs, body));
+  mount(h("div", { class: "home" + (adminBtn ? " has-switch" : "") }, noticeSlot, bar, pushHint, tabs, body));
 
   let notice: Notice | null = null;
   function maybeShowDailyNotice(tries = 0): void {

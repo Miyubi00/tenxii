@@ -89,6 +89,10 @@ export function startTour(input: TourStep[]): void {
     window.removeEventListener("resize", onResize);
     window.removeEventListener("hashchange", finish);
     window.removeEventListener("popstate", finish);
+    resizeWatch?.disconnect();
+    changeWatch?.disconnect();
+    if (placeTimer) window.clearTimeout(placeTimer);
+    placeTimer = 0;
     root.remove();
     spacer.remove();
     document.body.style.overflow = prevOverflow;
@@ -106,6 +110,43 @@ export function startTour(input: TourStep[]): void {
       if (r.width > 0 && r.height > 0 && r.top <= 1 && r.bottom > inset) inset = r.bottom;
     }
     return inset;
+  }
+
+  // Saat isi halaman berubah setelah panduan terbuka (mis. banner pengumuman
+  // muncul di atas), posisi sorotan ikut disesuaikan, bukan tertinggal di tempat lama.
+  let placeTimer = 0;
+  let resizeWatch: ResizeObserver | null = null;
+  let changeWatch: MutationObserver | null = null;
+  let watchedTarget: Element | null = null;
+
+  function schedulePlace(): void {
+    if (closed || placeTimer) return;
+    // Timer, bukan requestAnimationFrame: tetap jalan walau tab tidak menggambar frame.
+    placeTimer = window.setTimeout(() => {
+      placeTimer = 0;
+      if (!closed) place(false);
+    }, 40);
+  }
+
+  function watchTarget(): void {
+    const selector = steps[index]?.target;
+    const el = selector ? document.querySelector(selector) : null;
+    if (el === watchedTarget) return;
+    if (watchedTarget) resizeWatch?.unobserve(watchedTarget);
+    watchedTarget = el;
+    if (el) resizeWatch?.observe(el);
+  }
+
+  function watchLayout(): void {
+    if (typeof ResizeObserver === "function") {
+      resizeWatch = new ResizeObserver(() => schedulePlace());
+      resizeWatch.observe(document.documentElement);
+      resizeWatch.observe(document.body);
+    }
+    if (typeof MutationObserver === "function") {
+      changeWatch = new MutationObserver(() => schedulePlace());
+      changeWatch.observe(document.body, { childList: true, subtree: true });
+    }
   }
 
   function place(scroll: boolean): void {
@@ -225,6 +266,7 @@ export function startTour(input: TourStep[]): void {
     back.classList.toggle("hidden", index === 0);
     skip.classList.toggle("hidden", last);
     next.textContent = index === 0 ? "Mulai" : last ? "Selesai" : "Lanjut";
+    watchTarget();
     place(scroll);
     next.focus({ preventScroll: true });
   }
@@ -287,6 +329,7 @@ export function startTour(input: TourStep[]): void {
   window.addEventListener("popstate", finish);
 
   endActive = finish;
+  watchLayout();
   document.body.append(spacer, root);
   document.body.style.overflow = "hidden";
   render(true);

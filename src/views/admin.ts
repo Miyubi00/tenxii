@@ -1,11 +1,11 @@
 import { call, errMsg } from "../api";
-import { avatar, btn, confirmDialog, emptyState, h, loader, mount, openSheet, setChildren, sheetHead, stopPoll, toast } from "../dom";
+import { avatar, btn, confirmDialog, emptyState, h, loader, mount, openSheet, poll, setChildren, sheetHead, stopPoll, toast } from "../dom";
 import { icon } from "../icons";
 import { inputDateToIso, isoToInputDate, localDateInput, noticeBanner } from "../notice";
-import { state } from "../state";
+import { canUseAdminChat, state, views } from "../state";
 import { TOUR_KEYS, tourOnce, type TourStep } from "../tour";
-import type { AdminStudent, Announcement, Cred, NoticeMode, Overview, ResetStart, ResetState } from "../types";
-import { topbar } from "./common";
+import type { AdminStudent, Announcement, Cred, InboxItem, NoticeMode, Overview, ResetStart, ResetState } from "../types";
+import { topbar, viewSwitch } from "./common";
 
 const ADMIN_TOUR: TourStep[] = [
   {
@@ -205,9 +205,32 @@ export async function viewAdmin(): Promise<void> {
   document.title = "Panel Admin";
   const body = h("div", { class: "admin" }, loader());
   const refresh = btn("Segarkan", { cls: "ghost small icononly", icon: "refresh", title: "Segarkan data", onclick: () => void load().catch((e) => toast(errMsg(e), "bad")) });
-  const bar = topbar("Panel Admin", refresh);
+  const chatBtn = canUseAdminChat(state.me) ? viewSwitch("chat", "Buka halaman Pesan", () => views.home()) : null;
+  const chatBadge = chatBtn ? h("span", { class: "dot" }) : null;
+  if (chatBtn && chatBadge) chatBtn.append(chatBadge);
+  const bar = topbar("Panel Admin", chatBtn, refresh);
   bar.classList.add("admin-topbar");
+  if (chatBtn) bar.classList.add("has-switch");
   mount(bar, body);
+
+  // Tanda pesan baru di tombol Pesan: cek berkala, hemat request saat tidak ada perubahan.
+  if (chatBtn && chatBadge) {
+    let lastUnread = -1;
+    const refreshChatBadge = async (): Promise<boolean> => {
+      const inbox = await call<InboxItem[]>("app_inbox");
+      const unread = inbox.reduce((a, c) => a + Number(c.unread || 0), 0);
+      const txt = unread > 99 ? "99+" : String(unread);
+      chatBadge.textContent = unread > 0 ? txt : "";
+      chatBtn.classList.toggle("has-unread", unread > 0);
+      chatBtn.setAttribute("aria-label", unread > 0 ? "Buka halaman Pesan, " + txt + " pesan baru" : "Buka halaman Pesan");
+      document.title = unread > 0 ? "(" + txt + ") Panel Admin" : "Panel Admin";
+      const changed = unread !== lastUnread;
+      lastUnread = unread;
+      return changed;
+    };
+    void refreshChatBadge().catch(() => undefined);
+    poll(refreshChatBadge, { base: 20000, max: 120000 });
+  }
 
   let students: AdminStudent[] = [];
   let query = "";

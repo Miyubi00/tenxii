@@ -112,12 +112,15 @@ create table if not exists public.students (
   pass_hash   text not null,
   must_change boolean not null default true,
   is_admin    boolean not null default false,
+  can_anon_chat boolean not null default false,
   disabled    boolean not null default false,
   created_at  timestamptz not null default now()
 );
 alter table public.students drop column if exists avatar;
 -- Admin bisa menonaktifkan akun sementara (tidak bisa login, sesi diputus).
 alter table public.students add column if not exists disabled boolean not null default false;
+-- Izin khusus admin untuk ikut memakai halaman Pesan/chat sebagai pengirim anonim.
+alter table public.students add column if not exists can_anon_chat boolean not null default false;
 
 -- Upgrade dari v1: pin_hash -> pass_hash, tambah must_change
 do $$
@@ -371,6 +374,17 @@ begin
   return v;
 end $$;
 
+-- Admin hanya boleh memakai RPC chat bila diberi izin khusus.
+create or replace function public._require_chat(p_student uuid)
+returns void language plpgsql stable security definer
+set search_path = public, extensions as $$
+begin
+  if exists (select 1 from students
+              where id = p_student and is_admin and not can_anon_chat) then
+    raise exception 'CHAT_TIDAK_DIIZINKAN';
+  end if;
+end $$;
+
 -- Password awal acak 8 karakter (tanpa huruf/angka yang mirip: 0 o 1 l i)
 create or replace function public._gen_pass()
 returns text language plpgsql volatile
@@ -452,7 +466,7 @@ begin
   return json_build_object(
     'ok', true,
     'token', v_token,
-    'me', json_build_object('id', s.id, 'name', s.name, 'is_admin', s.is_admin, 'must_change', s.must_change)
+    'me', json_build_object('id', s.id, 'name', s.name, 'is_admin', s.is_admin, 'can_anon_chat', s.can_anon_chat, 'must_change', s.must_change)
   );
 end $$;
 
@@ -462,7 +476,7 @@ set search_path = public, extensions as $$
 declare v uuid := _me(p_token, true); s students%rowtype;
 begin
   select * into s from students where id = v;
-  return json_build_object('id', s.id, 'name', s.name, 'is_admin', s.is_admin, 'must_change', s.must_change);
+  return json_build_object('id', s.id, 'name', s.name, 'is_admin', s.is_admin, 'can_anon_chat', s.can_anon_chat, 'must_change', s.must_change);
 end $$;
 
 create or replace function public.app_logout(p_token uuid)
@@ -540,7 +554,7 @@ begin
   return json_build_object(
     'ok', true,
     'token', v_token,
-    'me', json_build_object('id', s.id, 'name', s.name, 'is_admin', s.is_admin, 'must_change', false)
+    'me', json_build_object('id', s.id, 'name', s.name, 'is_admin', s.is_admin, 'can_anon_chat', s.can_anon_chat, 'must_change', false)
   );
 end $$;
 
@@ -810,6 +824,7 @@ declare
   c conversations%rowtype;
   v_fav boolean := coalesce(p_on, false);
 begin
+  perform _require_chat(me);
   select * into c from conversations
    where id = p_conv and (sender_id = me or recipient_id = me);
   if not found then raise exception 'PERCAKAPAN_TIDAK_ADA'; end if;
@@ -855,6 +870,7 @@ returns json language plpgsql security definer
 set search_path = public, extensions as $$
 declare me uuid := _me(p_token);
 begin
+  perform _require_chat(me);
   return coalesce((
     select json_agg(json_build_object(
              'id', s.id,
@@ -878,6 +894,7 @@ declare
   v_alias text;
   n int;
 begin
+  perform _require_chat(me);
   if char_length(v_body) = 0 or char_length(v_body) > 1000 then
     raise exception 'PESAN_TIDAK_VALID';
   end if;
@@ -938,6 +955,7 @@ declare
   c conversations%rowtype;
   v_body text := trim(coalesce(p_body, ''));
 begin
+  perform _require_chat(me);
   if char_length(v_body) = 0 or char_length(v_body) > 1000 then
     raise exception 'PESAN_TIDAK_VALID';
   end if;
@@ -971,6 +989,7 @@ declare
   me uuid := _me(p_token);
   k text := _msg_key();
 begin
+  perform _require_chat(me);
   return coalesce((
     select json_agg(t order by t.last_message_at desc)
       from (
@@ -1017,6 +1036,7 @@ declare
   v_has_more boolean := null;
   v_count int := 0;
 begin
+  perform _require_chat(me);
   select * into c from conversations
    where id = p_conv and (sender_id = me or recipient_id = me);
   if not found then raise exception 'PERCAKAPAN_TIDAK_ADA'; end if;
@@ -1136,6 +1156,7 @@ declare
   c conversations%rowtype;
   v_kind text := lower(trim(coalesce(p_kind, '')));
 begin
+  perform _require_chat(me);
   select * into c from conversations
    where id = p_conv and (sender_id = me or recipient_id = me);
   if not found then raise exception 'PERCAKAPAN_TIDAK_ADA'; end if;
@@ -1373,6 +1394,7 @@ end $$;
 revoke execute on function public._hash_tok(text)                    from public, anon, authenticated;
 revoke execute on function public._me(uuid, boolean)                 from public, anon, authenticated;
 revoke execute on function public._admin(uuid)                       from public, anon, authenticated;
+revoke execute on function public._require_chat(uuid)                from public, anon, authenticated;
 revoke execute on function public._gen_pass()                        from public, anon, authenticated;
 revoke execute on function public._validate_pass(text, text)         from public, anon, authenticated;
 revoke execute on function public._check_rate(uuid)                  from public, anon, authenticated;

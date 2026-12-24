@@ -16,6 +16,7 @@ export interface Me {
   id: string;
   name: string;
   is_admin: boolean;
+  can_anon_chat?: boolean;
   must_change: boolean;
 }
 

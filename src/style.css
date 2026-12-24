@@ -196,6 +196,24 @@ h1,h2,h3{font-weight:800;line-height:1.15}
 .iconbtn .ic{width:24px;height:24px;stroke-width:2.4}
 .iconbtn:hover{background:rgba(28,27,51,.08)}
 .iconbtn:active{background:rgba(28,27,51,.14);transform:scale(.92)}
+.view-switch{
+  position:relative;display:grid;place-items:center;width:40px;height:40px;flex:none;padding:0;
+  border:2px solid rgba(28,27,51,.35);border-radius:12px;background:#fff;
+  transition:background .15s,border-color .15s,transform .08s;
+}
+.view-switch .ic{width:24px;height:24px;stroke-width:2.4}
+.view-switch .dot{display:none;top:-7px;right:-7px;min-width:20px;height:20px;padding:0 5px;border-width:2px;border-radius:11px;font-size:.67rem}
+.view-switch.has-unread .dot{display:grid}
+/* Tiga tombol di bilah panel admin: satu ukuran, satu bentuk. */
+.admin-topbar .view-switch,
+.admin-topbar .btn.icononly,
+.admin-topbar .iconbtn{width:40px;height:40px;padding:0;border-width:2px;border-radius:12px}
+.admin-topbar .btn.icononly{box-shadow:none}
+.admin-topbar .view-switch .ic,
+.admin-topbar .btn.icononly .ic,
+.admin-topbar .iconbtn .ic{width:20px;height:20px;stroke-width:2.4}
+.view-switch:hover{background:#fff3c4;border-color:var(--ink)}
+.view-switch:active{background:var(--yellow);transform:scale(.95)}
 .iconbtn.danger{background:#fff;color:#b3122a;border:2px solid rgba(28,27,51,.35);border-radius:12px}
 .iconbtn.danger:hover{background:#ffe3e6;border-color:var(--red)}
 .iconbtn.danger:active{background:#ffc9cf}
@@ -812,6 +830,9 @@ h1,h2,h3{font-weight:800;line-height:1.15}
 @media (max-width:480px){
   .home .topbar .iconbtn{width:38px;height:38px}
   .home .topbar .iconbtn .ic{width:22px;height:22px}
+  .home .topbar .view-switch{width:38px;height:38px;border-radius:12px}
+  .home .topbar .view-switch .ic{width:21px;height:21px}
+  .home.has-switch .topbar .avatar{width:38px;height:38px;border-radius:12px;font-size:.9rem}
   .home .tabs{gap:7px;margin:4px 0 12px}
   .home .tab{padding:9px 8px;gap:7px;border-width:2px;border-radius:13px;font-size:.9rem}
   .home .tab .ic{width:17px;height:17px}
@@ -833,6 +854,14 @@ h1,h2,h3{font-weight:800;line-height:1.15}
   .admin-topbar .iconbtn .ic{width:20px;height:20px}
   .admin-topbar .btn.icononly{width:36px;height:36px;padding:0;border-width:2px;border-radius:12px;box-shadow:none}
   .admin-topbar .btn.icononly .ic{width:18px;height:18px}
+  .admin-topbar .view-switch,
+  .admin-topbar .btn.icononly,
+  .admin-topbar .iconbtn{width:36px;height:36px;border-radius:12px}
+  .admin-topbar .view-switch .ic,
+  .admin-topbar .btn.icononly .ic,
+  .admin-topbar .iconbtn .ic{width:18px;height:18px}
+  .admin-topbar .view-switch .dot{top:-6px;right:-6px;min-width:19px;height:19px;font-size:.65rem}
+  .admin-topbar.has-switch .avatar{width:36px;height:36px;border-radius:11px;font-size:.88rem}
   .admin .btn:not(.small){padding:10px 14px;border-width:2px;border-radius:12px;box-shadow:2px 2px 0 var(--ink);font-size:.9rem}
   .admin .btn.ghost:not(.small){box-shadow:none}
   .admin .btn:not(.small) .ic{width:18px;height:18px}
@@ -843,4 +872,8 @@ h1,h2,h3{font-weight:800;line-height:1.15}
   .admin .home-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;width:100%;overflow-x:visible;padding:1px 2px 4px 0;border-radius:16px}
   .admin .home-filters .filter{width:100%;padding:5px 8px;gap:4px;border-width:2px;box-shadow:1.5px 1.5px 0 rgba(28,27,51,.14);font-size:.76rem}
   .admin .home-filters .filter .n{min-width:17px;padding:0 5px;line-height:16px;font-size:.68rem}
+}
+@media (max-width:360px){
+  .admin-topbar.has-switch h2{font-size:1.12rem}
+  .home.has-switch h2{font-size:1.1rem}
 }
