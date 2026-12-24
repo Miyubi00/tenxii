@@ -1,7 +1,8 @@
 import { call, cfg, errMsg } from "../api";
-import { avatar, btn, clock, h, mount, poll, setChildren, skeletonBubbles, stopPoll, toast, type Poller } from "../dom";
+import { avatar, btn, clock, h, mount, openSheet, poll, setChildren, sheetHead, skeletonBubbles, stopPoll, toast, type Poller } from "../dom";
 import { clearDraft, loadDraft, loadOutbox, saveDraft, saveOutbox } from "../draft";
 import { icon } from "../icons";
+import { musicMuted, playMusic, setMusicMuted, stopMusic } from "../music";
 import { maybeAskPush } from "../push";
 import { setRealtimeHandler } from "../realtime";
 import { openShareSheet } from "../share";
@@ -225,7 +226,29 @@ export async function viewChat(convId: string): Promise<void> {
     },
     icon("share"),
   );
-  const top = h("div", { class: "topbar" }, back, h("div", { class: "who" }, whoAv, h("div", { class: "who-t" }, whoName, whoSub)), favBtn, shareBtn);
+  // Musik latar: admin memilih tautannya, siswa mendengarnya pelan saat membuka chat.
+  // Siswa cukup punya satu tombol ikon putar/jeda di bilah atas (tanpa teks).
+  let musicOn: string | null = null;
+  let musicPlaying = false;
+  const musicPlayBtn = h(
+    "button",
+    {
+      class: "iconbtn musicplay hidden", type: "button", "aria-pressed": "false",
+      "aria-label": "Putar musik latar", title: "Putar musik latar",
+      onclick: () => void toggleMusic(),
+    },
+    icon("play"),
+  );
+
+  const canSetMusic = Boolean(state.me?.is_admin && state.me?.can_anon_chat);
+  const musicBtn = canSetMusic
+    ? h(
+        "button",
+        { class: "iconbtn musicbtn", type: "button", "aria-label": "Atur musik latar", title: "Musik latar", onclick: () => openMusicSheet() },
+        icon("music"),
+      )
+    : null;
+  const top = h("div", { class: "topbar" }, back, h("div", { class: "who" }, whoAv, h("div", { class: "who-t" }, whoName, whoSub)), musicPlayBtn, musicBtn, favBtn, shareBtn);
 
   const ta = h("textarea", { rows: 1, maxlength: 1000, placeholder: "Tulis balasan…", "aria-label": "Tulis pesan" });
   const counter = h("span", { class: "cc hidden", "aria-hidden": "true" });
@@ -1130,6 +1153,91 @@ export async function viewChat(convId: string): Promise<void> {
   }
 
   /** true bila ada pesan baru atau status baca berubah. */
+  function paintMusic(): void {
+    if (!musicOn) {
+      musicPlayBtn.classList.add("hidden");
+      return;
+    }
+    const label = musicPlaying ? "Jedakan musik latar" : "Putar musik latar";
+    musicPlayBtn.classList.remove("hidden");
+    musicPlayBtn.replaceChildren(icon(musicPlaying ? "pause" : "play"));
+    musicPlayBtn.setAttribute("aria-pressed", String(musicPlaying));
+    musicPlayBtn.setAttribute("aria-label", label);
+    musicPlayBtn.title = label;
+  }
+
+  async function toggleMusic(): Promise<void> {
+    if (!musicOn) return;
+    if (musicPlaying) {
+      stopMusic();
+      musicPlaying = false;
+      setMusicMuted(true);
+    } else {
+      setMusicMuted(false);
+      musicPlaying = await playMusic(musicOn);
+      if (!musicPlaying) toast("Suara diblokir browser. Tekan Putar sekali lagi.", "bad");
+    }
+    paintMusic();
+  }
+
+  /** Musik hanya didengar siswa (penerima). Admin cukup mengatur tautannya. */
+  function syncMusic(kind: ConvKind, url: string | null): void {
+    if (url !== musicOn) {
+      stopMusic();
+      musicPlaying = false;
+      musicOn = url;
+    }
+    if (kind !== "in" || !musicOn) {
+      musicPlayBtn.classList.add("hidden");
+      return;
+    }
+    paintMusic();
+    if (musicPlaying || musicMuted()) return;
+    void playMusic(musicOn).then((ok) => {
+      musicPlaying = ok;
+      paintMusic();
+    });
+  }
+
+  async function saveMusic(close: () => void, raw: string): Promise<void> {
+    const v = raw.trim();
+    if (v && !/^https:\/\/\S+$/i.test(v)) return void toast("Tautan harus diawali https:// tanpa spasi", "bad");
+    try {
+      const d = await call<{ music: string | null }>("app_set_music", { p_conv: convId, p_url: v });
+      musicOn = d.music ?? null;
+      close();
+      toast(d.music ? "Musik disimpan. Siswa mendengarnya saat membuka chat ini." : "Musik dihapus.", "good");
+    } catch (e) {
+      toast(errMsg(e), "bad");
+    }
+  }
+
+  function openMusicSheet(): void {
+    const input = h("input", {
+      id: "music-url",
+      class: "input",
+      type: "url",
+      inputmode: "url",
+      maxlength: 500,
+      placeholder: "https://contoh.com/lagu.mp3",
+      value: musicOn ?? "",
+      "aria-label": "Tautan file audio",
+    });
+    const { card, close } = openSheet({ label: "Musik latar percakapan" });
+    card.append(
+      sheetHead({
+        title: "Musik latar",
+        onClose: close,
+        subtitle: "Siswa mendengar musik ini pelan saat membuka chat. Isi tautan langsung ke file audio, bukan halaman YouTube atau Spotify.",
+      }),
+      h("label", { class: "field" }, h("span", { class: "fine" }, "Tautan file audio"), input),
+      h("p", { class: "muted fine" }, "Contoh: https://…/lagu.mp3. Volume selalu kecil dan siswa tetap bisa mematikannya."),
+      btn("Simpan musik", { cls: "pink block", onclick: () => void saveMusic(close, input.value) }),
+      btn("Hapus musik", { cls: "ghost block", onclick: () => void saveMusic(close, "") }),
+    );
+    window.setTimeout(() => input.focus({ preventScroll: true }), 60);
+  }
+
   async function doLoad(): Promise<boolean> {
     const favSeqAtStart = favSeq;
     const d = await call<Thread>("app_thread", { p_conv: convId, p_after: lastId });
@@ -1139,6 +1247,7 @@ export async function viewChat(convId: string): Promise<void> {
     setChildren(whoAv, avatar(d.conv.title, true));
     whoName.textContent = d.conv.title;
     whoSub.textContent = d.conv.kind === "in" ? "Pengirim anonim" : "Kamu mengirim anonim";
+    syncMusic(d.conv.kind, d.conv.music ?? null);
     if (!favPending && favSeqAtStart === favSeq) {
       favorite = Boolean(d.conv.favorite);
       paintFav();

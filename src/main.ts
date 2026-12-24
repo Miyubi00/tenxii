@@ -2,6 +2,7 @@ import "./style.css";
 import { ApiError, call, errMsg, hooks, isConfigured } from "./api";
 import { btn, h, mount } from "./dom";
 import { applyDataEpoch } from "./epoch";
+import { stopMusic } from "./music";
 import { initNetBar } from "./netbar";
 import { connectRealtime, disconnectRealtime, setRealtimeHandler } from "./realtime";
 import { initPush, syncPushSubscription } from "./push";
@@ -47,6 +48,7 @@ async function route(): Promise<void> {
   const hash = location.hash;
   lastRenderedHash = hash;
   setRealtimeHandler(null);
+  stopMusic(); // pindah layar: musik latar berhenti
 
   const reset = RESET_HASH.exec(hash);
   if (reset?.[1]) {

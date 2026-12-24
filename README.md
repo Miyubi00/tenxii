@@ -118,6 +118,13 @@ App ini sudah mendukung PWA + Web Push (`manifest.webmanifest`, `sw.js`, `src/pu
 - Bagi siswa, admin berizin tampil sebagai julukan anonim biasa dan tidak bisa dibedakan dari pengirim anonim lain. Siswa juga tidak bisa memulai percakapan baru ke akun admin; percakapan hanya dimulai dari sisi admin.
 - Izin juga dicek di server pada semua fungsi chat. Admin tanpa izin yang mencoba memanggil fungsi chat langsung akan ditolak, bukan hanya disembunyikan tombolnya di tampilan.
 
+## Musik latar dari admin
+- Di dalam chat, admin berizin melihat tombol ikon musik. Tekan, tempel tautan **langsung ke file audio** (`https://…/lagu.mp3`, `.m4a`, `.ogg`), lalu **Simpan musik**. Tautan halaman YouTube atau Spotify tidak bisa dipakai.
+- Siswa mendengar musik itu pelan (volume 22%, naik perlahan) saat membuka chat tersebut. Musik berulang dan berhenti sendiri saat siswa keluar dari chat.
+- Siswa bisa mematikan musik lewat tombol **Matikan** di bar musik. Pilihan itu disimpan di perangkatnya, jadi musik tidak berbunyi lagi di chat mana pun sampai tombol **Putar** ditekan.
+- Browser melarang suara tanpa sentuhan. Kalau musik tidak langsung bunyi saat chat dibuka dari tautan, siswa cukup menekan **Putar** sekali.
+- Satu musik per percakapan, dan hanya admin yang bisa mengubahnya (`app_set_music`). Tautan disimpan di kolom `conversations.music_url`.
+
 ## Gaya story
 Di sheet **Bagikan ke story** ada 3 gaya (Sticker, Catatan, Komik; pilihan terakhir diingat di perangkat), kolom **Nama di gambar** dan **Nama kelas** yang bisa diubah, serta opsi menyembunyikan keduanya. Tanda tangan di bawah nama kelas selalu bertuliskan "AnonTalk". Kode gambar ada di `src/share.ts`.
 

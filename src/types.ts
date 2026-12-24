@@ -64,7 +64,7 @@ export interface ReactionRow {
 }
 
 export interface Thread {
-  conv: { id: string; kind: ConvKind; title: string; favorite: boolean };
+  conv: { id: string; kind: ConvKind; title: string; favorite: boolean; music?: string | null };
   messages: Message[];
   peer_read: number;
   has_more?: boolean | null;

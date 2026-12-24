@@ -184,6 +184,8 @@ create table if not exists public.conversations (
 create index if not exists conversations_recipient_idx on public.conversations(recipient_id);
 create index if not exists conversations_sender_idx on public.conversations(sender_id);
 alter table public.conversations drop column if exists emoji;
+-- Musik latar yang dipilih admin untuk percakapan itu (tautan file audio).
+alter table public.conversations add column if not exists music_url text;
 -- Favorit disimpan per peserta percakapan (pengirim & penerima punya status sendiri).
 alter table public.conversations add column if not exists sender_fav boolean not null default false;
 alter table public.conversations add column if not exists recipient_fav boolean not null default false;
@@ -323,6 +325,7 @@ on conflict (name) do nothing;
 drop function if exists public._me(uuid);
 drop function if exists public._gen_pin();
 drop function if exists public.app_thread(uuid, uuid);
+drop function if exists public.app_set_music(uuid, uuid, text);
 drop function if exists public.admin_reset_pin(uuid, uuid);
 drop function if exists public.app_login(text, text);      -- parameter p_pin -> p_password
 drop function if exists public.bootstrap_admin(text);      -- parameter p_pin -> p_password
@@ -1094,7 +1097,9 @@ begin
       'id', c.id,
       'kind', case when c.recipient_id = me then 'in' else 'out' end,
       'title', v_title,
-      'favorite', (case when c.recipient_id = me then c.recipient_fav else c.sender_fav end)
+      'favorite', (case when c.recipient_id = me then c.recipient_fav else c.sender_fav end),
+      -- musik latar yang dipilih admin untuk percakapan ini (null = tidak ada)
+      'music', c.music_url
     ),
     'peer_read', coalesce((select max(m.id) from messages m
                             where m.conversation_id = c.id and m.author_id = me
@@ -1114,6 +1119,34 @@ begin
         ) r
     ), '[]'::json)
   );
+end $$;
+
+-- ---------------------------------------------------------------------
+--  MUSIK LATAR (dipilih admin, didengar siswa)
+-- ---------------------------------------------------------------------
+-- Admin berizin chat bisa memasang satu tautan audio untuk percakapan miliknya.
+-- Siswa mendengarnya pelan saat membuka percakapan. String kosong = hapus musik.
+create or replace function public.app_set_music(p_token uuid, p_conv uuid, p_url text)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  me uuid := _me(p_token);
+  c conversations%rowtype;
+  v text := btrim(coalesce(p_url, ''));
+begin
+  perform _require_chat(me);
+  select * into c from conversations
+   where id = p_conv and (sender_id = me or recipient_id = me);
+  if not found then raise exception 'PERCAKAPAN_TIDAK_ADA'; end if;
+  if v = '' then
+    v := null;
+  else
+    if length(v) > 500 then raise exception 'MUSIK_TIDAK_VALID'; end if;
+    -- hanya tautan https langsung ke file audio
+    if v !~* '^https://[^\s]+$' then raise exception 'MUSIK_TIDAK_VALID'; end if;
+  end if;
+  update conversations set music_url = v where id = c.id;
+  return json_build_object('music', v);
 end $$;
 
 -- ---------------------------------------------------------------------
@@ -1425,6 +1458,7 @@ grant execute on function public.app_start(uuid, uuid, text)            to anon,
 grant execute on function public.app_post(uuid, uuid, text, bigint)     to anon, authenticated;
 grant execute on function public.app_inbox(uuid)                        to anon, authenticated;
 grant execute on function public.app_thread(uuid, uuid, bigint, bigint) to anon, authenticated;
+grant execute on function public.app_set_music(uuid, uuid, text)        to anon, authenticated;
 grant execute on function public.app_favorite(uuid, uuid, boolean)       to anon, authenticated;
 grant execute on function public.app_react(uuid, uuid, bigint, text)     to anon, authenticated;
 grant execute on function public.app_push_save(uuid, text, text, text)  to anon, authenticated;
