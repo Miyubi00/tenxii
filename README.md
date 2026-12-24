@@ -52,6 +52,16 @@ Folder `dist/` sudah ikut di zip. Kalau tidak mau memasang Node.js, cukup isi `d
 - Alternatif: Cloudflare Pages / Vercel (build `npm run build`, output `dist`) atau GitHub Pages.
 - File `dist/_headers` otomatis dipakai Netlify dan Cloudflare untuk cache aset.
 
+### 4b. Cegah project Supabase di-pause (opsional)
+Supabase gratis mem-pause project setelah 7 hari tanpa permintaan. Workflow `.github/workflows/keep-supabase-awake.yml` mengirim satu permintaan ke database setiap Senin, Rabu, dan Jumat.
+
+1. Buka repo di GitHub: **Settings > Secrets and variables > Actions > New repository secret**.
+2. Tambah `SUPABASE_ANON_KEY` dengan key anon/publishable dari `config.js` (jangan pakai `service_role`).
+3. Tambah `SUPABASE_URL` kalau project-nya bukan `obaoqzyaaqrghrzkxrnk`.
+4. Uji lewat tab **Actions > Keep Supabase awake > Run workflow**.
+
+Catatan: GitHub mematikan jadwal otomatis kalau repo tidak ada aktivitas selama 60 hari. Buka tab Actions sekali untuk menyalakannya lagi.
+
 ### 5. Aktifkan Web Push (opsional — notif saat browser ditutup)
 App ini sudah mendukung PWA + Web Push (`manifest.webmanifest`, `sw.js`, `src/push.ts`, dan Edge Function `supabase/functions/send-push`). Supaya notifikasi tetap masuk saat tab/browser ditutup:
 

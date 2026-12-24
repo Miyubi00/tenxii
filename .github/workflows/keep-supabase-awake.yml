@@ -1,0 +1,38 @@
+name: Keep Supabase awake
+
+# Supabase gratis mem-pause project setelah 7 hari tanpa permintaan.
+# Job ini mengirim satu permintaan ke database tiga kali seminggu.
+on:
+  schedule:
+    - cron: "0 3 * * 1,3,5"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping database
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "Secret SUPABASE_ANON_KEY belum diisi."
+            echo "Buka Settings > Secrets and variables > Actions, lalu tambahkan."
+            exit 1
+          fi
+          url="${SUPABASE_URL:-https://obaoqzyaaqrghrzkxrnk.supabase.co}"
+          code=$(curl -sS -o body.txt -w "%{http_code}" \
+            -H "apikey: $SUPABASE_ANON_KEY" \
+            -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
+            "$url/rest/v1/students?select=id&limit=1")
+          echo "HTTP $code"
+          head -c 200 body.txt; echo
+          if [ "$code" -ge 500 ]; then
+            echo "Database tidak menjawab dengan baik."
+            exit 1
+          fi
+          echo "Project sudah disentuh, hitungan jeda pause direset."
