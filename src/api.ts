@@ -23,6 +23,7 @@ export const ERR: Record<string, string> = {
   TERLALU_CEPAT: "Terlalu cepat. Coba sebentar lagi.",
   PESAN_TIDAK_VALID: "Pesan kosong atau lebih dari 1000 karakter.",
   PERCAKAPAN_TIDAK_ADA: "Percakapan tidak ditemukan.",
+  PERCAKAPAN_DIARSIPKAN: "Percakapan ini sudah diarsipkan admin dan tidak bisa dibalas lagi.",
   PENERIMA_TIDAK_ADA: "Penerima tidak ditemukan.",
   TIDAK_BISA_KE_DIRI_SENDIRI: "Tidak bisa kirim ke diri sendiri.",
   BUKAN_ADMIN: "Khusus admin.",

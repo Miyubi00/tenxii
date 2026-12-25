@@ -3,6 +3,7 @@ import { avatar, btn, emptyState, h, mount, openSheet, poll, setChildren, sheetH
 import { clearDraft, loadDraft, saveDraft } from "../draft";
 import { icon } from "../icons";
 import { activeNotice, markNoticeSeen, noticeBanner, noticeSeenToday, openNoticePopup } from "../notice";
+import { startNewYearShow } from "../newyear";
 import { setRealtimeHandler } from "../realtime";
 import { getPushState, maybeAskPush, openPushSheet, type PushState } from "../push";
 import { canUseAdminChat, state, store, views } from "../state";
@@ -155,12 +156,17 @@ export function viewHome(): void {
   const noticeSlot = h("div", { class: "notice-slot" });
   const tabs = h("div", { class: "tabs", "data-tour": "home-tabs" }, tabInbox, tabNew);
   mount(h("div", { class: "home" + (adminBtn ? " has-switch" : "") }, noticeSlot, bar, pushHint, tabs, body));
+  startNewYearShow(bar, () => {
+    if (state.view !== "home") return;
+    maybeHomeTour();
+    maybeSearchTour();
+  });
 
   let notice: Notice | null = null;
   function maybeShowDailyNotice(tries = 0): void {
     if (state.view !== "home" || !notice || notice.mode !== "daily") return;
     if (noticeSeenToday(me.id, notice)) return;
-    if (document.querySelector(".sheet, .tour, .pushask, .confirm")) {
+    if (document.querySelector(".sheet, .tour, .pushask, .confirm, .ny-overlay")) {
       if (tries < 12) {
         window.setTimeout(() => {
           if (state.view === "home") maybeShowDailyNotice(tries + 1);
@@ -274,9 +280,11 @@ export function viewHome(): void {
   }
 
   function row(c: InboxItem): HTMLElement {
+    const archived = Boolean(c.archived);
+    const preview = archived && c.kind === "in" ? "Chat diarsipkan" : (c.last_mine ? "Kamu: " : "") + (c.preview ?? "");
     return h(
       "button",
-      { class: "row" + (c.unread > 0 ? " unreadrow" : ""), type: "button", onclick: () => views.chat(c.id) },
+      { class: "row" + (c.unread > 0 ? " unreadrow" : "") + (archived ? " archivedrow" : ""), type: "button", onclick: () => views.chat(c.id) },
       avatar(c.title),
       h(
         "div",
@@ -286,8 +294,9 @@ export function viewHome(): void {
           { class: "t" },
           c.favorite ? h("span", { class: "favstar", role: "img", "aria-label": "Favorit", title: "Favorit" }, icon("star")) : null,
           h("span", { class: "tt" }, c.title),
+          archived ? h("span", { class: "badge arch" }, "Arsip") : null,
         ),
-        h("div", { class: "p" }, (c.last_mine ? "Kamu: " : "") + (c.preview ?? "")),
+        h("div", { class: "p" }, preview),
       ),
       h("div", { class: "side" }, timeAgo(c.last_message_at), c.unread > 0 ? h("span", { class: "unread" }, c.unread) : null),
     );
@@ -319,7 +328,7 @@ export function viewHome(): void {
         return false;
       }
       if (!q) return true;
-      const hay = (c.title + " " + (c.preview ?? "") + " " + (c.kind === "in" ? "anonim" : "kamu anonim") + (c.favorite ? " favorit" : "")).toLowerCase();
+      const hay = (c.title + " " + (c.preview ?? "") + " " + (c.kind === "in" ? "anonim" : "kamu anonim") + (c.favorite ? " favorit" : "") + (c.archived ? " diarsipkan arsip" : "")).toLowerCase();
       return hay.includes(q);
     });
     if (!items.length) {
@@ -342,7 +351,7 @@ export function viewHome(): void {
   function maybeHomeTour(tries = 0): void {
     if (store.get(TOUR_KEYS.home) === "1") return;
     if (state.view !== "home" || state.tab !== "inbox") return;
-    if (document.querySelector(".sheet, .tour, .pushask")) {
+    if (document.querySelector(".sheet, .tour, .pushask, .ny-overlay")) {
       // Ada dialog atau tur lain di layar: coba lagi sebentar lagi.
       if (tries < 6) window.setTimeout(() => maybeHomeTour(tries + 1), 1500);
       return;
@@ -360,7 +369,7 @@ export function viewHome(): void {
     if (store.get(TOUR_KEYS.home) !== "1") return;
     if (state.view !== "home" || state.tab !== "inbox") return;
     if (!inbox?.length) return;
-    if (document.querySelector(".sheet, .tour, .pushask")) return;
+    if (document.querySelector(".sheet, .tour, .pushask, .ny-overlay")) return;
     tourOnce(TOUR_KEYS.search, SEARCH_TOUR);
   }
 
@@ -402,7 +411,7 @@ export function viewHome(): void {
         if (state.view === "home") void maybeAskPush();
       }, 2500);
     }
-    const sig = (l: InboxItem[]) => JSON.stringify(l.map((c) => [c.id, c.last_message_at, c.unread]));
+    const sig = (l: InboxItem[]) => JSON.stringify(l.map((c) => [c.id, c.last_message_at, c.unread, c.archived, c.preview, c.favorite]));
     const same = inbox !== null && sig(fresh) === sig(inbox);
     inbox = fresh;
     if (same) return false; // tidak ada perubahan: tidak render ulang
@@ -439,7 +448,7 @@ export function viewHome(): void {
       else poller?.kick();
       return;
     }
-    if (e.type === "message" || e.type === "resume") scheduleInbox();
+    if (e.type === "message" || e.type === "archive" || e.type === "resume") scheduleInbox();
   });
 
   paintInbox();

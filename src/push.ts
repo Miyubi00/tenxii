@@ -407,7 +407,7 @@ let askOpen = false;
  */
 export async function maybeAskPush(): Promise<void> {
   if (askOpen || store.get(ASK_KEY) === "1") return;
-  const busy = (): boolean => document.hidden || !!document.querySelector(".tour, .sheet, .confirm, .pushask");
+  const busy = (): boolean => document.hidden || !!document.querySelector(".tour, .sheet, .confirm, .pushask, .ny-overlay");
   if (busy() || !state.me || (state.me.is_admin && !canUseAdminChat(state.me))) return;
   const st = await getPushState();
   if (st !== "off" || busy()) return;

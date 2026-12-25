@@ -4,6 +4,8 @@ export interface AppConfig {
   CLASS_NAME?: string;
   VAPID_PUBLIC_KEY?: string;
   DATA_EPOCH?: string;
+  NEW_YEAR_AT?: string;
+  NEW_YEAR_HOURS?: number;
 }
 
 declare global {
@@ -31,6 +33,7 @@ export interface InboxItem {
   last_mine: boolean | null;
   favorite: boolean;
   unread: number;
+  archived?: boolean;
 }
 
 export interface Student {
@@ -64,7 +67,7 @@ export interface ReactionRow {
 }
 
 export interface Thread {
-  conv: { id: string; kind: ConvKind; title: string; favorite: boolean; music?: string | null };
+  conv: { id: string; kind: ConvKind; title: string; favorite: boolean; music?: string | null; archived?: boolean };
   messages: Message[];
   peer_read: number;
   has_more?: boolean | null;

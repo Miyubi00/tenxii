@@ -11,6 +11,7 @@ export type RealtimeEvent =
   | { type: "message"; conv: string }
   | { type: "read"; conv: string }
   | { type: "react"; conv: string }
+  | { type: "archive"; conv: string }
   | { type: "resume" }
   | { type: "session" }
   | { type: "status"; connected: boolean };
@@ -81,6 +82,11 @@ export function connectRealtime(token: string): void {
       if (client !== rt) return;
       const conv = convOf(m);
       if (conv) emit({ type: "react", conv });
+    })
+    .on("broadcast", { event: "archive" }, (m) => {
+      if (client !== rt) return;
+      const conv = convOf(m);
+      if (conv) emit({ type: "archive", conv });
     })
     .on("broadcast", { event: "session" }, () => {
       if (client !== rt || state.token !== activeToken) return;

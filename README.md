@@ -118,6 +118,13 @@ App ini sudah mendukung PWA + Web Push (`manifest.webmanifest`, `sw.js`, `src/pu
 - Bagi siswa, admin berizin tampil sebagai julukan anonim biasa dan tidak bisa dibedakan dari pengirim anonim lain. Siswa juga tidak bisa memulai percakapan baru ke akun admin; percakapan hanya dimulai dari sisi admin.
 - Izin juga dicek di server pada semua fungsi chat. Admin tanpa izin yang mencoba memanggil fungsi chat langsung akan ditolak, bukan hanya disembunyikan tombolnya di tampilan.
 
+## Arsip percakapan oleh admin
+- Di dalam chat, admin berizin melihat tombol ikon arsip di bilah atas. Tekan, lalu konfirmasi **Arsipkan**. Tindakan ini sepihak: siswa penerima tidak perlu setuju.
+- Saat siswa penerima membuka percakapan yang diarsipkan, seluruh pesan disembunyikan, kolom ketik hilang, dan tampil tulisan **Chat diarsipkan**. Pesan lama tetap tersimpan di database, tetapi tidak dikirim ke sisi siswa dan siswa tidak bisa mengirim balasan (`app_post`/`app_react` ditolak).
+- Di daftar Pesan siswa, percakapan arsip tetap terlihat dengan keterangan **Chat diarsipkan** dan tanpa jumlah belum dibaca.
+- Admin masih bisa melihat isi percakapan arsip dan membuka arsip lewat tombol **Buka arsip** di banner chat. Setelah dibuka, siswa bisa melihat dan membalas lagi.
+- Status disimpan di kolom `conversations.archived_at`; aksi admin memakai RPC `admin_archive_chat`. Sinyal Realtime `archive` membuat layar siswa yang sedang terbuka langsung berubah tanpa muat ulang.
+
 ## Musik latar dari admin
 - Di dalam chat, admin berizin melihat tombol ikon musik. Tekan, tempel tautan **langsung ke file audio** (`https://…/lagu.mp3`, `.m4a`, `.ogg`), lalu **Simpan musik**. Tautan halaman YouTube atau Spotify tidak bisa dipakai.
 - Siswa mendengar musik itu pelan (volume 22%, naik perlahan) saat membuka chat tersebut. Musik berulang dan berhenti sendiri saat siswa keluar dari chat.
@@ -194,3 +201,5 @@ Geser gelembung lawan ke kanan, atau gelembung sendiri ke kiri (HP), sampai tera
 **Urutan deploy pengumuman:** jalankan ulang `supabase/schema.sql` di SQL Editor SEBELUM mengunggah frontend baru. Tanpa itu, pengumuman tidak bisa disimpan dan tidak tampil ke siswa.
 
 **Urutan deploy chat admin:** jalankan ulang `supabase/schema.sql` di SQL Editor SEBELUM mengunggah frontend baru. Skema baru menambahkan kolom `students.can_anon_chat` (default `false`), helper `_require_chat`, dan field `can_anon_chat` di respons login/`app_me`. Setelah itu, aktifkan izin untuk admin yang dipilih lewat SQL seperti di bagian **Chat anonim untuk admin**. Frontend baru tetap bisa dipakai admin biasa meski flag belum diaktifkan; halaman Pesan baru terbuka setelah flag bernilai `true`.
+
+**Urutan deploy arsip chat:** jalankan ulang `supabase/schema.sql` di SQL Editor SEBELUM mengunggah frontend baru. Skema baru menambahkan kolom `conversations.archived_at`, RPC `admin_archive_chat`, serta pengecekan arsip di `app_thread`, `app_inbox`, `app_post`, `app_start`, dan `app_react`. Tanpa itu, tombol arsip admin tidak berfungsi.

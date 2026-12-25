@@ -1,5 +1,5 @@
 import { call, cfg, errMsg } from "../api";
-import { avatar, btn, clock, h, mount, openSheet, poll, setChildren, sheetHead, skeletonBubbles, stopPoll, toast, type Poller } from "../dom";
+import { avatar, btn, clock, confirmDialog, h, mount, openSheet, poll, setChildren, sheetHead, skeletonBubbles, stopPoll, toast, type Poller } from "../dom";
 import { clearDraft, loadDraft, loadOutbox, saveDraft, saveOutbox } from "../draft";
 import { icon } from "../icons";
 import { musicMuted, playMusic, setMusicMuted, stopMusic } from "../music";
@@ -196,6 +196,9 @@ export async function viewChat(convId: string): Promise<void> {
   // balas pesan
   let replyTo: ReplyRef | null = null;
   let swipedAt = 0;
+  // arsip sepihak oleh admin
+  let archived = false;
+  let archivePending = false;
 
   const msgs = h("div", { class: "msgs" });
   const skel = skeletonBubbles();
@@ -240,7 +243,8 @@ export async function viewChat(convId: string): Promise<void> {
     icon("play"),
   );
 
-  const canSetMusic = Boolean(state.me?.is_admin && state.me?.can_anon_chat);
+  const isAdminChat = Boolean(state.me?.is_admin && state.me?.can_anon_chat);
+  const canSetMusic = isAdminChat;
   const musicBtn = canSetMusic
     ? h(
         "button",
@@ -248,7 +252,17 @@ export async function viewChat(convId: string): Promise<void> {
         icon("music"),
       )
     : null;
-  const top = h("div", { class: "topbar" }, back, h("div", { class: "who" }, whoAv, h("div", { class: "who-t" }, whoName, whoSub)), musicPlayBtn, musicBtn, favBtn, shareBtn);
+  const archiveBtn = isAdminChat
+    ? h(
+        "button",
+        {
+          class: "iconbtn archivebtn", type: "button", "aria-label": "Arsipkan percakapan", title: "Arsipkan percakapan",
+          onclick: () => void setArchived(true),
+        },
+        icon("archive"),
+      )
+    : null;
+  const top = h("div", { class: "topbar" }, back, h("div", { class: "who" }, whoAv, h("div", { class: "who-t" }, whoName, whoSub)), musicPlayBtn, musicBtn, archiveBtn, favBtn, shareBtn);
 
   const ta = h("textarea", { rows: 1, maxlength: 1000, placeholder: "Tulis balasan…", "aria-label": "Tulis pesan" });
   const counter = h("span", { class: "cc hidden", "aria-hidden": "true" });
@@ -325,7 +339,8 @@ export async function viewChat(convId: string): Promise<void> {
     icon("arrowDown"),
     newLabel,
   );
-  const msgwrap = h("div", { class: "msgwrap" }, msgs, newBtn);
+  const archivedEl = h("div", { class: "archived-state hidden", role: "status", "aria-live": "polite" });
+  const msgwrap = h("div", { class: "msgwrap" }, archivedEl, msgs, newBtn);
   const chatEl = h("div", { class: "chat" }, top, msgwrap, replybar, composer, selbar);
   mount(chatEl);
 
@@ -404,7 +419,7 @@ export async function viewChat(convId: string): Promise<void> {
   function syncSend(): void {
     const len = ta.value.length;
     const wasBusy = send.classList.contains("busy");
-    send.disabled = sending || ta.value.trim().length === 0;
+    send.disabled = archived || sending || ta.value.trim().length === 0;
     send.classList.toggle("busy", sending);
     send.setAttribute("aria-busy", String(sending));
     if (wasBusy !== sending) {
@@ -418,6 +433,7 @@ export async function viewChat(convId: string): Promise<void> {
   }
 
   function submitMessage(): void {
+    if (archived) return;
     const text = ta.value.trim();
     if (!text || text.length > 1000) return;
     // Anti-spam: satu pesan dalam perjalanan pada satu waktu (penting saat koneksi lag).
@@ -600,6 +616,94 @@ export async function viewChat(convId: string): Promise<void> {
     }
   }
 
+  function clearMessages(): void {
+    closePicker();
+    for (const el of bubbles.values()) el.remove();
+    bubbles.clear();
+    for (const p of pendings) p.wrap.remove();
+    pendings.clear();
+    syncOutbox();
+    all.length = 0;
+    rx.clear();
+    picked.clear();
+    unseen = 0;
+    syncUnseen();
+    receipt.classList.add("hidden");
+    olderBtn.classList.add("hidden");
+    lastId = 0;
+    firstId = 0;
+    hasMore = false;
+    peerRead = 0;
+  }
+
+  /** Sesuaikan layar dengan status arsip: siswa melihat pemberitahuan, admin bisa buka lagi. */
+  function paintArchived(): void {
+    if (!archived) {
+      archivedEl.classList.add("hidden");
+      msgs.classList.remove("hidden");
+      archiveBtn?.classList.remove("hidden");
+      if (!selecting) {
+        composer.classList.remove("hidden");
+        shareBtn.classList.remove("hidden");
+      }
+      return;
+    }
+    closePicker();
+    clearReply();
+    if (selecting) exitSelect();
+    archivedEl.classList.remove("hidden");
+    archiveBtn?.classList.add("hidden");
+    composer.classList.add("hidden");
+    replybar.classList.add("hidden");
+    selbar.classList.add("hidden");
+    shareBtn.classList.add("hidden");
+    if (!isAdminChat) {
+      stopMusic();
+      musicPlaying = false;
+      musicPlayBtn.classList.add("hidden");
+      msgs.classList.add("hidden");
+      setChildren(
+        archivedEl,
+        h("div", { class: "arch-ic", "aria-hidden": "true" }, icon("archive")),
+        h("h3", null, "Chat diarsipkan"),
+        h("p", { class: "muted" }, "Percakapan ini sudah diarsipkan admin. Semua pesan disembunyikan dan kamu tidak bisa mengirim pesan lagi."),
+      );
+      archivedEl.className = "archived-state";
+    } else {
+      msgs.classList.remove("hidden");
+      setChildren(
+        archivedEl,
+        h("span", { class: "arch-ic", "aria-hidden": "true" }, icon("archive")),
+        h("div", { class: "arch-tx" }, h("b", null, "Percakapan diarsipkan"), h("small", null, "Siswa tidak bisa melihat pesan atau mengirim balasan.")),
+        btn("Buka arsip", { cls: "ghost small", icon: "refresh", onclick: () => void setArchived(false) }),
+      );
+      archivedEl.className = "archived-state admin";
+    }
+  }
+
+  async function setArchived(next: boolean): Promise<void> {
+    if (!isAdminChat || archivePending) return;
+    if (next) {
+      const yes = await confirmDialog(
+        "Percakapan ini akan diarsipkan. Siswa penerima tidak bisa melihat pesan atau mengirim balasan lagi.",
+        { title: "Arsipkan percakapan?", ok: "Arsipkan", danger: true },
+      );
+      if (!yes) return;
+    }
+    archivePending = true;
+    archiveBtn?.classList.add("hidden");
+    try {
+      await call<{ archived: boolean }>("admin_archive_chat", { p_conv: convId, p_archived: next });
+      toast(next ? "Percakapan diarsipkan" : "Arsip dibuka", "good");
+      await load().catch(() => undefined);
+    } catch (e) {
+      toast(errMsg(e), "bad");
+      if (state.view === "chat" && state.convId === convId) paintArchived();
+    } finally {
+      archivePending = false;
+    }
+  }
+
   function scheduleLoad(): void {
     window.clearTimeout(reloadTimer);
     reloadTimer = window.setTimeout(() => {
@@ -626,7 +730,7 @@ export async function viewChat(convId: string): Promise<void> {
       return;
     }
     if (e.type === "resume") return scheduleLoad();
-    if ((e.type === "message" || e.type === "read" || e.type === "react") && e.conv === convId) scheduleLoad();
+    if ((e.type === "message" || e.type === "read" || e.type === "react" || e.type === "archive") && e.conv === convId) scheduleLoad();
   });
 
   function mark(el: HTMLElement, id: number): void {
@@ -1124,7 +1228,7 @@ export async function viewChat(convId: string): Promise<void> {
 
   function maybeTour(): void {
     const kind = (meta as { kind: ConvKind } | null)?.kind;
-    if (!kind || state.view !== "chat" || state.convId !== convId) return;
+    if (!kind || archived || state.view !== "chat" || state.convId !== convId) return;
     if (
       store.get(TOUR_KEYS.chat) === "1" &&
       store.get(TOUR_KEYS.react) === "1" &&
@@ -1243,17 +1347,29 @@ export async function viewChat(convId: string): Promise<void> {
     const d = await call<Thread>("app_thread", { p_conv: convId, p_after: lastId });
     if (state.view !== "chat" || state.convId !== convId) return false;
 
+    let changed = false;
+    const nextArchived = Boolean(d.conv.archived);
+    if (nextArchived !== archived) {
+      archived = nextArchived;
+      if (archived && !isAdminChat) clearMessages();
+      paintArchived();
+      changed = true;
+    }
+
     meta = { title: d.conv.title, kind: d.conv.kind };
     setChildren(whoAv, avatar(d.conv.title, true));
     whoName.textContent = d.conv.title;
-    whoSub.textContent = d.conv.kind === "in" ? "Pengirim anonim" : "Kamu mengirim anonim";
+    whoSub.textContent = archived
+      ? "Diarsipkan"
+      : d.conv.kind === "in"
+        ? "Pengirim anonim"
+        : "Kamu mengirim anonim";
     syncMusic(d.conv.kind, d.conv.music ?? null);
     if (!favPending && favSeqAtStart === favSeq) {
       favorite = Boolean(d.conv.favorite);
       paintFav();
     }
 
-    let changed = false;
     let stick = false;
     const nearBottomAtStart = nearBottom();
     const initial = first;

@@ -189,6 +189,8 @@ alter table public.conversations add column if not exists music_url text;
 -- Favorit disimpan per peserta percakapan (pengirim & penerima punya status sendiri).
 alter table public.conversations add column if not exists sender_fav boolean not null default false;
 alter table public.conversations add column if not exists recipient_fav boolean not null default false;
+-- Diarsipkan sepihak oleh admin: siswa penerima tidak bisa melihat pesan atau mengirim balasan.
+alter table public.conversations add column if not exists archived_at timestamptz;
 
 create table if not exists public.messages (
   id              bigint generated always as identity primary key,
@@ -931,6 +933,7 @@ begin
     on conflict (sender_id, recipient_id) do update set last_message_at = now()
     returning * into c;
   end if;
+  if c.archived_at is not null then raise exception 'PERCAKAPAN_DIARSIPKAN'; end if;
 
   insert into messages(conversation_id, author_id, body) values (c.id, me, _enc(v_body, _msg_key()));
   update conversations set last_message_at = now() where id = c.id;
@@ -966,6 +969,7 @@ begin
   select * into c from conversations
    where id = p_conv and (sender_id = me or recipient_id = me);
   if not found then raise exception 'PERCAKAPAN_TIDAK_ADA'; end if;
+  if c.archived_at is not null then raise exception 'PERCAKAPAN_DIARSIPKAN'; end if;
 
   -- balasan hanya boleh ke pesan di percakapan yang sama
   if p_reply_to is not null
@@ -991,8 +995,10 @@ set search_path = public, extensions as $$
 declare
   me uuid := _me(p_token);
   k text := _msg_key();
+  v_admin boolean;
 begin
   perform _require_chat(me);
+  select exists(select 1 from students where id = me and is_admin) into v_admin;
   return coalesce((
     select json_agg(t order by t.last_message_at desc)
       from (
@@ -1000,11 +1006,16 @@ begin
                case when c.recipient_id = me then 'in' else 'out' end as kind,
                case when c.recipient_id = me then c.alias else rs.name end as title,
                c.last_message_at,
-               left(_dec(lm.body, k), 80) as preview,
-               (lm.author_id = me) as last_mine,
+               case when c.archived_at is not null and not v_admin then null
+                    else left(_dec(lm.body, k), 80) end as preview,
+               case when c.archived_at is not null and not v_admin then null
+                    else (lm.author_id = me) end as last_mine,
                (case when c.recipient_id = me then c.recipient_fav else c.sender_fav end) as favorite,
-               (select count(*) from messages m
-                 where m.conversation_id = c.id and m.author_id <> me and m.read_at is null) as unread
+               (c.archived_at is not null) as archived,
+               (case when c.archived_at is not null then 0 else
+                 (select count(*) from messages m
+                   where m.conversation_id = c.id and m.author_id <> me and m.read_at is null)
+               end) as unread
           from conversations c
           join students rs on rs.id = c.recipient_id
           left join lateral (
@@ -1038,19 +1049,42 @@ declare
   v_msgs json := '[]'::json;
   v_has_more boolean := null;
   v_count int := 0;
+  v_admin boolean;
+  v_archived boolean;
 begin
   perform _require_chat(me);
   select * into c from conversations
    where id = p_conv and (sender_id = me or recipient_id = me);
   if not found then raise exception 'PERCAKAPAN_TIDAK_ADA'; end if;
 
-  if p_before is null then
-    update messages set read_at = now()
-     where conversation_id = c.id and author_id <> me and read_at is null;
-  end if;
+  v_archived := c.archived_at is not null;
+  select exists(select 1 from students where id = me and is_admin) into v_admin;
 
   v_title := case when c.recipient_id = me then c.alias
                   else (select name from students where id = c.recipient_id) end;
+
+  -- Diarsipkan: siswa penerima tidak bisa melihat isi percakapan sama sekali.
+  if v_archived and not v_admin then
+    return json_build_object(
+      'conv', json_build_object(
+        'id', c.id,
+        'kind', case when c.recipient_id = me then 'in' else 'out' end,
+        'title', v_title,
+        'favorite', (case when c.recipient_id = me then c.recipient_fav else c.sender_fav end),
+        'music', null,
+        'archived', true
+      ),
+      'peer_read', 0,
+      'has_more', false,
+      'messages', '[]'::json,
+      'reactions', '[]'::json
+    );
+  end if;
+
+  if p_before is null and not v_archived then
+    update messages set read_at = now()
+     where conversation_id = c.id and author_id <> me and read_at is null;
+  end if;
 
   if p_before is not null and p_before > 0 then
     with raw as (
@@ -1099,7 +1133,8 @@ begin
       'title', v_title,
       'favorite', (case when c.recipient_id = me then c.recipient_fav else c.sender_fav end),
       -- musik latar yang dipilih admin untuk percakapan ini (null = tidak ada)
-      'music', c.music_url
+      'music', c.music_url,
+      'archived', v_archived
     ),
     'peer_read', coalesce((select max(m.id) from messages m
                             where m.conversation_id = c.id and m.author_id = me
@@ -1193,6 +1228,7 @@ begin
   select * into c from conversations
    where id = p_conv and (sender_id = me or recipient_id = me);
   if not found then raise exception 'PERCAKAPAN_TIDAK_ADA'; end if;
+  if c.archived_at is not null then raise exception 'PERCAKAPAN_DIARSIPKAN'; end if;
 
   if not exists (select 1 from messages where id = p_msg and conversation_id = c.id) then
     raise exception 'PESAN_TIDAK_ADA';
@@ -1220,6 +1256,35 @@ end $$;
 -- ---------------------------------------------------------------------
 --  FUNGSI UNTUK ADMIN
 -- ---------------------------------------------------------------------
+-- Arsipkan / buka arsip percakapan secara sepihak (khusus admin berizin chat).
+-- Saat diarsipkan: siswa penerima tidak bisa melihat pesan lama maupun mengirim balasan.
+create or replace function public.admin_archive_chat(p_token uuid, p_conv uuid, p_archived boolean)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  me uuid := _me(p_token);
+  c conversations%rowtype;
+  v boolean := coalesce(p_archived, false);
+begin
+  perform _require_chat(me);
+  if not exists (select 1 from students where id = me and is_admin) then
+    raise exception 'BUKAN_ADMIN';
+  end if;
+
+  select * into c from conversations
+   where id = p_conv and (sender_id = me or recipient_id = me);
+  if not found then raise exception 'PERCAKAPAN_TIDAK_ADA'; end if;
+
+  update conversations
+     set archived_at = case when v then now() else null end
+   where id = c.id;
+
+  perform _realtime_notify(c.sender_id, 'archive', jsonb_build_object('conv', c.id));
+  perform _realtime_notify(c.recipient_id, 'archive', jsonb_build_object('conv', c.id));
+
+  return json_build_object('ok', true, 'archived', v);
+end $$;
+
 create or replace function public.admin_overview(p_token uuid)
 returns json language plpgsql security definer
 set search_path = public, extensions as $$
@@ -1465,6 +1530,7 @@ grant execute on function public.app_push_save(uuid, text, text, text)  to anon,
 grant execute on function public.app_push_delete(uuid, text)            to anon, authenticated;
 grant execute on function public.app_announcement(uuid)                 to anon, authenticated;
 grant execute on function public.admin_overview(uuid)                   to anon, authenticated;
+grant execute on function public.admin_archive_chat(uuid, uuid, boolean) to anon, authenticated;
 grant execute on function public.admin_add_students(uuid, text[])       to anon, authenticated;
 grant execute on function public.admin_start_reset(uuid, uuid)          to anon, authenticated;
 grant execute on function public.admin_reset_status(uuid, text)         to anon, authenticated;
