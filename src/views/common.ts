@@ -1,5 +1,5 @@
 import { rpc } from "../api";
-import { avatar, btn, confirmDialog, h, stopPoll } from "../dom";
+import { avatar, btn, confirmDialog, h, openSheet, sheetHead, stopPoll } from "../dom";
 import { clearAllDrafts } from "../draft";
 import { icon, type IconName } from "../icons";
 import { detachPushOnLogout } from "../push";
@@ -40,17 +40,23 @@ export function topbar(title: string, ...extra: (HTMLElement | null)[]): HTMLEle
   return h(
     "div",
     { class: "topbar" },
-    avatar(state.me?.name ?? "?", true),
-    h("h2", null, title),
-    ...extra,
     h(
       "button",
-      {
-        class: "iconbtn danger", type: "button", "aria-label": "Keluar dari akun", title: "Keluar",
-        onclick: () => void confirmLogout(),
-      },
-      icon("logout"),
+      { class: "avbtn", type: "button", "aria-label": "Akun saya", title: "Akun saya", "aria-haspopup": "dialog", onclick: openAccount },
+      avatar(state.me?.name ?? "?", true),
     ),
+    h("h2", null, title),
+    ...extra,
+  );
+}
+
+function openAccount(): void {
+  const me = state.me;
+  if (!me) return;
+  const m = openSheet({ label: "Akun saya" });
+  m.card.append(
+    sheetHead({ title: me.name, subtitle: "Akun yang sedang dipakai", lead: avatar(me.name), onClose: () => m.close() }),
+    btn("Keluar", { cls: "block av-out", icon: "logout", onclick: () => void confirmLogout() }),
   );
 }
 

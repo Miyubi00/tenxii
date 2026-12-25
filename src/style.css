@@ -974,15 +974,35 @@ h1,h2,h3{font-weight:800;line-height:1.15}
 .ny-bunting.swing .ny-flag{animation:ny-swing 1.6s ease-in-out both}
 @keyframes ny-swing{20%{transform:rotate(14deg)}45%{transform:rotate(-9deg)}70%{transform:rotate(4deg)}}
 /* Menu pesan ditandai */
-.marks-list{max-height:52dvh;overflow-y:auto;overscroll-behavior:contain;margin:0 -4px 12px;padding:0 4px}
-.marks-room{margin:12px 0 6px;font-size:var(--t-sm);font-weight:800;overflow-wrap:anywhere}
-.marks-room:first-child{margin-top:0}
-.mark-row{display:flex;align-items:center;gap:8px;margin-bottom:8px}
-.mark-pick{flex:1;min-width:0;display:flex;align-items:flex-start;gap:10px;padding:10px 12px;text-align:left;font:inherit;color:var(--ink);background:#fff;border:2px solid var(--line);border-radius:14px;cursor:pointer}
-.mark-pick[aria-pressed="true"]{border-color:var(--ink);background:#fff3c4}
-.mark-box{flex:none;display:grid;place-items:center;width:22px;height:22px;border:2px solid var(--ink);border-radius:7px;background:#fff}
-.mark-box .ic{width:14px;height:14px;stroke-width:3.5;visibility:hidden}
+.marks-list{max-height:52dvh;overflow-y:auto;overscroll-behavior:contain}
+.marks-group{margin-bottom:10px;border:2px solid var(--ink);border-radius:14px;overflow:hidden;background:#fff}
+.marks-group h4{padding:8px 12px;font-size:var(--t-sm);background:var(--yellow);border-bottom:2px solid var(--ink);overflow-wrap:anywhere}
+.mark-row{display:flex;align-items:center}
+.mark-row+.mark-row{border-top:1px solid var(--line)}
+.mark-row .iconbtn{flex:none;width:40px;height:40px;opacity:.55}
+.mark-pick{flex:1;min-width:0;display:flex;align-items:flex-start;gap:10px;padding:10px 12px;text-align:left;font:inherit;color:var(--ink);background:none;border:0;cursor:pointer}
+.mark-box{flex:none;display:grid;place-items:center;width:22px;height:22px;border:2px solid var(--ink);border-radius:50%;background:#fff}
+.mark-box .ic{width:13px;height:13px;stroke-width:3.5;visibility:hidden}
+.mark-pick[aria-pressed="true"] .mark-box{background:var(--pink);color:#fff}
 .mark-pick[aria-pressed="true"] .mark-box .ic{visibility:visible}
+.mark-pick[aria-pressed="false"] .mark-tx{opacity:.45}
 .mark-tx{min-width:0;display:flex;flex-direction:column;overflow-wrap:anywhere}
 .mark-tx span{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .mark-tx small{font-size:var(--t-xs);color:var(--soft);font-weight:700}
+.marks-clear{display:block;margin:4px auto;color:var(--red)}
+.marks-empty{padding-left:22px;line-height:1.5}
+.marks-empty li{margin-bottom:8px}
+
+.avbtn{position:relative;flex:none;padding:0;background:none;border:0;cursor:pointer}
+.avbtn::after{content:"";position:absolute;right:-3px;bottom:-3px;width:14px;height:14px;border:2px solid var(--ink);border-radius:50%;background:#fff linear-gradient(var(--ink),var(--ink)) center/6px 2px no-repeat}
+.btn.av-out{color:#b3122a}
+.bubble .flag{position:absolute;top:-9px;right:-7px;display:grid;place-items:center;width:22px;height:22px;background:var(--yellow);color:var(--ink);border:2px solid var(--ink);border-radius:8px;pointer-events:none}
+.bubble.mine .flag{right:auto;left:-7px}
+.flag .ic{width:12px;height:12px;fill:currentColor}
+.avbtn::after{background:#fff}
+.avbtn::before{content:"";position:absolute;z-index:1;right:1px;bottom:2px;width:4px;height:4px;border:solid var(--ink);border-width:0 2px 2px 0;transform:rotate(45deg)}
+.btn.av-out{background:#fff}
+.mark-num{position:absolute;top:-7px;right:-7px;min-width:19px;height:19px;padding:0 4px;display:grid;place-items:center;border:2px solid var(--ink);border-radius:99px;background:var(--pink);color:#fff;font-size:.66rem;font-weight:800;line-height:1}
+.mark-num.hidden{display:none}
+.avbtn::after{box-sizing:border-box;width:18px;height:18px}
+.avbtn::before{box-sizing:border-box;right:3px;bottom:3px;width:6px;height:6px;transform:translateY(-1.4px) rotate(45deg)}

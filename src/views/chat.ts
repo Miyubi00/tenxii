@@ -1,3 +1,4 @@
+import { changeMarked, isMarked, watchMarks } from "../marks";
 import { call, cfg, errMsg } from "../api";
 import { avatar, btn, clock, confirmDialog, h, mount, openSheet, poll, setChildren, sheetHead, skeletonBubbles, stopPoll, toast, type Poller } from "../dom";
 import { clearDraft, loadDraft, loadOutbox, saveDraft, saveOutbox } from "../draft";
@@ -13,6 +14,7 @@ import type { ConvKind, Message, ReactKind, ReactionRow, ReplyRef, Thread } from
 /** Tur singkat saat pertama kali membuka chat; isi kolom balas menyesuaikan jenis percakapan. */
 function chatTour(kind: ConvKind): TourStep[] {
   return [
+    { icon: "back", target: ".chat .backbtn", title: "Kembali", body: "Balik ke daftar pesan." },
     {
       icon: "send",
       target: '[data-tour="chat-compose"]',
@@ -25,14 +27,14 @@ function chatTour(kind: ConvKind): TourStep[] {
     {
       icon: "star",
       target: '[data-tour="chat-fav"]',
-      title: "Tandai favorit",
+      title: "Favorit",
       body: "Tekan bintang ini buat menandai obrolan sebagai favorit. Nanti gampang dicari lewat filter Favorit di tab Pesan.",
     },
     {
       icon: "share",
       target: '[data-tour="chat-share"]',
       title: "Pamerin ke story",
-      body: "Tekan ikon ini buat bikin gambar story dari obrolan kalian. Kamu sendiri yang pilih pesan mana yang ditampilkan.",
+      body: "Tekan ikon ini buat bikin gambar story dari obrolan kalian. Kamu pilih pesannya, lalu langsung buat gambar atau Tandai buat digabung dengan obrolan lain.",
     },
   ];
 }
@@ -71,18 +73,10 @@ const REPLY_TOUR: TourStep[] = [
 
 /** Tur cara membuat gambar story; muncul saat pertama kali masuk mode pilih pesan. */
 const SELECT_TOUR: TourStep[] = [
-  {
-    icon: "chat",
-    target: ".selecting .bubble.sel",
-    title: "Sentuh pesan buat milih",
-    body: "Pesan yang kelihatan di layar sudah terpilih otomatis. Sentuh gelembung chat buat nambah atau ngelepas. Kalau pesannya punya balasan, kutipannya ikut terbawa ke gambar. Scroll dulu kalau bagian yang kamu mau belum kelihatan.",
-  },
-  {
-    icon: "share",
-    target: ".selbar",
-    title: "Terus buat gambar",
-    body: "Mau gabung dengan obrolan lain? Tekan Tandai, lalu buka ikon penanda di halaman utama. Tekan Buat gambar. Semua pesan yang kamu pilih jadi satu gambar; kalau banyak, ukurannya otomatis dikecilkan. Di pratinjau, pilih tema Sticker, Catatan, atau Komik, lalu centang Tanpa nama atau Tanpa kelas kalau perlu.",
-  },
+  { icon: "chat", target: ".selecting .bubble", title: "Ketuk pesan buat milih", body: "Ketuk lagi buat batal. Kutipan balasan ikut terbawa ke gambar. Ikon penanda kuning artinya pesan itu sudah ditandai." },
+  { icon: "bookmark", target: '[data-tour="sel-mark"]', title: "Tandai", body: "Simpan pesan ke koleksi buat digabung dengan obrolan lain. Kalau semua yang dipilih sudah ditandai, tombolnya jadi Hapus tanda." },
+  { icon: "share", target: '[data-tour="sel-make"]', title: "Buat gambar", body: "Langsung jadikan pesan dari obrolan ini satu gambar. Di pratinjau kamu bisa pilih tema, Tanpa nama, atau Tanpa kelas." },
+  { icon: "x", target: ".sel-x", title: "Batal", body: "Keluar dari mode pilih." },
   {
     icon: "send",
     title: "Upload ke Instagram",
@@ -326,11 +320,21 @@ export async function viewChat(convId: string): Promise<void> {
     title: "Simpan ke menu Ditandai, untuk digabung dengan obrolan lain",
     onclick: () => void markPicked(),
   });
+  markBtn.dataset.tour = "sel-mark";
+  makeBtn.dataset.tour = "sel-make";
   async function markPicked(): Promise<void> {
     if (!picked.size) return;
     markBtn.disabled = true;
     try {
+      const ids = [...picked];
+      if (ids.every(isMarked)) {
+        await call("app_unmark", { p_ids: ids });
+        changeMarked([], ids);
+        toast("Tanda dihapus", "good");
+        return exitSelect();
+      }
       const r = await call<{ added: number; total: number }>("app_mark", { p_conv: convId, p_ids: [...picked] });
+      changeMarked([...picked]);
       toast(r.added ? `${r.added} pesan ditandai (total ${r.total})` : "Pesan itu sudah ditandai", "good");
       exitSelect();
     } catch (e) {
@@ -362,6 +366,9 @@ export async function viewChat(convId: string): Promise<void> {
   );
   const archivedEl = h("div", { class: "archived-state hidden", role: "status", "aria-live": "polite" });
   const msgwrap = h("div", { class: "msgwrap" }, archivedEl, msgs, newBtn);
+  watchMarks(msgs, () => {
+    for (const [id, el] of bubbles) paintFlag(el, id);
+  });
   const chatEl = h("div", { class: "chat" }, top, msgwrap, replybar, composer, selbar);
   mount(chatEl);
 
@@ -754,6 +761,11 @@ export async function viewChat(convId: string): Promise<void> {
     if ((e.type === "message" || e.type === "read" || e.type === "react" || e.type === "archive") && e.conv === convId) scheduleLoad();
   });
 
+  function paintFlag(el: HTMLElement, id: number): void {
+    const old = el.querySelector(":scope > .flag");
+    if (!isMarked(id)) return void old?.remove();
+    if (!old) el.append(h("span", { class: "flag", role: "img", "aria-label": "Sudah ditandai", title: "Sudah ditandai" }, icon("bookmark")));
+  }
   function mark(el: HTMLElement, id: number): void {
     const on = picked.has(id);
     el.tabIndex = 0;
@@ -773,9 +785,11 @@ export async function viewChat(convId: string): Promise<void> {
     el.classList.remove("sel");
   }
   function updateBar(): void {
-    selInfo.textContent = picked.size ? `${picked.size} dipilih` : "Pilih pesan";
+    selInfo.textContent = picked.size ? `${picked.size} pesan dipilih` : "Ketuk pesan yang mau dipakai";
     makeBtn.disabled = picked.size === 0;
     markBtn.disabled = picked.size === 0;
+    const undo = picked.size > 0 && [...picked].every(isMarked);
+    markBtn.querySelector("span")!.textContent = undo ? "Hapus tanda" : "Tandai";
   }
   function toggle(id: number): void {
     if (picked.has(id)) picked.delete(id);
@@ -793,15 +807,6 @@ export async function viewChat(convId: string): Promise<void> {
     composer.classList.add("hidden");
     selbar.classList.remove("hidden");
     shareBtn.setAttribute("aria-pressed", "true");
-    // pesan yang sedang terlihat di layar langsung terpilih; sisanya bisa ditambah/dikurangi
-    const mr = msgs.getBoundingClientRect();
-    for (const m of all) {
-      const el = bubbles.get(m.id);
-      if (!el) continue;
-      const r = el.getBoundingClientRect();
-      const overlap = Math.min(r.bottom, mr.bottom) - Math.max(r.top, mr.top);
-      if (overlap >= r.height * 0.5) picked.add(m.id);
-    }
     for (const [id, el] of bubbles) mark(el, id);
     updateBar();
     tourOnce(TOUR_KEYS.select, SELECT_TOUR);
@@ -1168,6 +1173,7 @@ export async function viewChat(convId: string): Promise<void> {
       ...bubbleInner(m.body, h("div", { class: "time" }, clock(m.created_at)), m.reply ?? null, m.mine),
     );
     bubbles.set(m.id, el);
+      paintFlag(el, m.id);
     if (selecting) mark(el, m.id);
     else unmark(el);
     paintRx(m.id);

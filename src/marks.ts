@@ -1,11 +1,48 @@
 import { call, errMsg } from "./api";
 import { btn, clock, confirmDialog, h, loader, openSheet, setChildren, sheetHead, toast } from "./dom";
 import { icon } from "./icons";
+import { state } from "./state";
+import { TOUR_KEYS, tourOnce, type TourStep } from "./tour";
 import { openShareSheet, type ShareMessage, type ShareRoom } from "./share";
 import type { ConvKind, Message } from "./types";
 
 /** Satu baris dari app_marks (server sudah mengurutkannya per percakapan). */
 type Mark = Message & { conv_id: string; kind: ConvKind; title: string };
+
+const COLLECT_TOUR: TourStep[] = [
+  { icon: "bookmark", target: ".marks-group", title: "Pesan per obrolan", body: "Tiap kotak satu obrolan. Ketuk pesan buat ikut atau tidak di gambar, atau tekan ✕ buat menghapus tandanya." },
+  { icon: "share", target: ".sheet .actions", title: "Gabung jadi satu story", body: "Semua pesan yang tercentang masuk ke satu gambar." },
+];
+
+const marked = new Set<number>();
+let loadedFor: string | null = null;
+const watchers = new Set<{ el: HTMLElement; paint: () => void }>();
+
+export const isMarked = (id: number): boolean => marked.has(id);
+
+export function setMarked(ids: number[]): void {
+  marked.clear();
+  for (const id of ids) marked.add(id);
+  loadedFor = state.token;
+  for (const w of watchers) w.paint();
+}
+
+export function changeMarked(add: number[], remove: number[] = []): void {
+  const next = new Set([...marked, ...add]);
+  for (const id of remove) next.delete(id);
+  setMarked([...next]);
+}
+
+/** Panggil paint setiap daftar tandaan berubah, selama el masih terpasang. */
+export function watchMarks(el: HTMLElement, paint: () => void): void {
+  for (const w of watchers) if (!w.el.isConnected) watchers.delete(w);
+  watchers.add({ el, paint });
+  if (loadedFor === state.token) return paint();
+  marked.clear(); // akun lain: jangan bawa tandaan lama
+  void call<Mark[]>("app_marks").then((r) => setMarked(r.map((x) => x.id)), () => undefined);
+}
+
+export const markCount = (): number => marked.size;
 
 /** Menu "Ditandai": pilih pesan dari berbagai percakapan lalu jadikan satu gambar story. */
 export function openMarks(className: string): void {
@@ -15,22 +52,22 @@ export function openMarks(className: string): void {
   const list = h("div", { class: "marks-list" }, loader());
   const sub = h("p", { class: "muted sheet-sub" }, "Memuat…");
   const make = btn("Buat gambar", { cls: "pink grow", icon: "share", onclick: () => share() });
-  const clear = btn("Hapus semua", { cls: "ghost", icon: "trash", onclick: () => void removeAll() });
+  const makeLabel = make.querySelector("span")!;
+  const clear = h("button", { class: "linkbtn marks-clear", type: "button", onclick: () => void removeAll() }, "Kosongkan koleksi");
   make.disabled = true;
-  clear.disabled = true;
 
   const m = openSheet({ label: "Pesan ditandai" });
   m.card.append(
-    sheetHead({ title: "Ditandai", subtitle: sub, onClose: () => m.close() }),
+    sheetHead({ title: "Koleksi pesan", subtitle: sub, onClose: () => m.close() }),
     list,
-    h("div", { class: "actions" }, clear, make),
+    h("div", { class: "actions" }, make),
   );
 
   function update(): void {
     const n = marks.filter((x) => !off.has(x.id)).length;
-    sub.textContent = marks.length ? `${n} dari ${marks.length} pesan dipilih` : "Belum ada pesan";
+    sub.textContent = marks.length ? "Ketuk pesan untuk ikut atau tidak di gambar" : "Masih kosong";
+    makeLabel.textContent = n ? `Buat gambar (${n})` : "Pilih minimal 1 pesan";
     make.disabled = n === 0;
-    clear.disabled = marks.length === 0;
   }
 
   function row(x: Mark): HTMLElement {
@@ -76,17 +113,31 @@ export function openMarks(className: string): void {
 
   function paint(): void {
     const nodes: HTMLElement[] = [];
+    let box: HTMLElement | null = null;
     marks.forEach((x, i) => {
-      if (marks[i - 1]?.conv_id !== x.conv_id) {
-        nodes.push(h("h4", { class: "marks-room" }, `${x.kind === "in" ? "Dari" : "Buat"} ${x.title}`));
+      if (!box || marks[i - 1]?.conv_id !== x.conv_id) {
+        box = h("section", { class: "marks-group" }, h("h4", null, `${x.kind === "in" ? "Dari" : "Buat"} ${x.title}`));
+        nodes.push(box);
       }
-      nodes.push(row(x));
+      box.append(row(x));
     });
-    if (!nodes.length) {
-      nodes.push(h("p", { class: "muted" }, "Buka sebuah chat, tekan ikon share, pilih pesan, lalu tekan Tandai."));
+    if (nodes.length) nodes.push(clear);
+    else {
+      nodes.push(
+        h(
+          "ol",
+          { class: "marks-empty" },
+          h("li", null, "Buka chat, lalu tekan ikon share."),
+          h("li", null, "Ketuk pesan yang mau disimpan, tekan Tandai."),
+          h("li", null, "Ulangi di chat lain, lalu buat gambarnya di sini."),
+        ),
+      );
     }
+    make.classList.toggle("hidden", marks.length === 0);
     setChildren(list, ...nodes);
+    setMarked(marks.map((y) => y.id));
     update();
+    if (marks.length) tourOnce(TOUR_KEYS.collect, COLLECT_TOUR);
   }
 
   async function removeAll(): Promise<void> {

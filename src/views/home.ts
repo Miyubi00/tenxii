@@ -1,4 +1,4 @@
-import { openMarks } from "../marks";
+import { markCount, openMarks, watchMarks } from "../marks";
 import { cfg, call, errMsg } from "../api";
 import { avatar, btn, emptyState, h, mount, openSheet, poll, setChildren, sheetHead, skeletonList, stopPoll, timeAgo, toast, type Poller } from "../dom";
 import { clearDraft, loadDraft, saveDraft } from "../draft";
@@ -13,25 +13,13 @@ import type { AppNotice, InboxItem, Notice, Student } from "../types";
 import { topbar, viewSwitch } from "./common";
 
 const HOME_TOUR: TourStep[] = [
-  {
-    target: '[data-tour="home-top"]',
-    icon: "mail",
-    title: "Halo! Ini ruang anonimmu",
-    body: "Pesan masuk ditampilkan pakai julukan, jadi pengirimnya tetap rahasia.",
-  },
-  {
-    target: '[data-tour="home-tabs"]',
-    icon: "chat",
-    title: "Dua tab, gampang",
-    body: "Tab Pesan buat baca dan balas chat. Tab Kirim Baru buat mulai kirim pesan anonim.",
-  },
-  {
-    target: '[data-tour="home-bell"]',
-    icon: "bell",
-    title: "Jangan kelewatan pesan",
-    body: "Tekan ikon lonceng ini buat mengaktifkan notifikasi. Pesan masuk tetap dikasih tahu walau tab atau browser sudah ditutup.",
-  },
+  { icon: "mail", target: '[data-tour="home-top"]', title: "Halo! Ini ruang anonimmu", body: "Pesan masuk ditampilkan pakai julukan, jadi pengirimnya tetap rahasia. Kenalan dulu sama tombol-tombolnya." },
+  { icon: "users", target: ".avbtn", title: "Foto akun", body: "Ketuk buat lihat akun yang dipakai dan tombol Keluar." },
+  { icon: "bookmark", target: '[aria-label="Pesan ditandai"]', title: "Koleksi pesan", body: "Pesan yang kamu Tandai dari berbagai obrolan terkumpul di sini. Angkanya menunjukkan jumlahnya. Buka buat menggabungkannya jadi satu story." },
+  { icon: "bell", target: '[data-tour="home-bell"]', title: "Notifikasi", body: "Ketuk lonceng buat menyalakan notifikasi, supaya tahu ada pesan masuk walau browser sudah ditutup." },
+  { icon: "chat", target: '[data-tour="home-tabs"]', title: "Pesan dan Kirim Baru", body: "Tab Pesan buat baca dan balas chat. Tab Kirim Baru buat mulai kirim pesan anonim." },
 ];
+const ADMIN_STEP: TourStep = { icon: "shield", target: ".home .view-switch", title: "Panel Admin", body: "Pindah ke Panel Admin lewat tombol ini." };
 
 /**
  * Tur terpisah untuk kolom cari dan filter. Bagian ini baru ada di layar
@@ -95,7 +83,7 @@ export function viewHome(): void {
   const marksBtn = h(
     "button",
     {
-      class: "iconbtn",
+      class: "iconbtn bellbtn",
       type: "button",
       "aria-label": "Pesan ditandai",
       title: "Pesan ditandai",
@@ -103,6 +91,14 @@ export function viewHome(): void {
     },
     icon("bookmark"),
   );
+  const markNum = h("span", { class: "mark-num hidden", "aria-hidden": "true" });
+  marksBtn.append(markNum);
+  watchMarks(marksBtn, () => {
+    const n = markCount();
+    markNum.textContent = String(n);
+    markNum.classList.toggle("hidden", !n);
+    marksBtn.classList.toggle("on", n > 0);
+  });
   const bellDot = h("span", { class: "bell-dot hidden", "aria-hidden": "true" });
   const bellBtn = h(
     "button",
@@ -207,6 +203,7 @@ export function viewHome(): void {
   const savedFilter: KindFilter = state.inboxFilter;
   const FILTERS: [KindFilter, string, string][] = [
     ["all", "Semua", "Semua percakapan"],
+    ["unread", "Belum dibaca", "Percakapan dengan pesan belum dibaca"],
     ["in", "Anonim", "Pesan anonim masuk"],
     ["out", "Kamu anonim", "Pesan anonim dari kamu"],
     ["fav", "Favorit", "Percakapan favorit"],
@@ -217,6 +214,7 @@ export function viewHome(): void {
     in: h("span", { class: "n" }, "0"),
     out: h("span", { class: "n" }, "0"),
     fav: h("span", { class: "n" }, "0"),
+    unread: h("span", { class: "n" }, "0"),
   };
   const search = h("input", {
     class: "input search", type: "search", placeholder: "Cari nama atau pesan…", "aria-label": "Cari percakapan",
@@ -321,6 +319,7 @@ export function viewHome(): void {
       in: list.filter((c) => c.kind === "in").length,
       out: list.filter((c) => c.kind === "out").length,
       fav: list.filter((c) => c.favorite).length,
+      unread: list.filter((c) => c.unread > 0).length,
     };
     for (const k of Object.keys(n) as KindFilter[]) {
       counts[k].textContent = String(n[k]);
@@ -336,6 +335,8 @@ export function viewHome(): void {
     const items = inbox.filter((c) => {
       if (kind === "fav") {
         if (!c.favorite) return false;
+      } else if (kind === "unread") {
+        if (!c.unread) return false;
       } else if (kind !== "all" && c.kind !== kind) {
         return false;
       }
@@ -344,7 +345,9 @@ export function viewHome(): void {
       return hay.includes(q);
     });
     if (!items.length) {
-      const msg = kind === "fav" && !q ? "Belum ada percakapan favorit." : "Belum ada yang cocok.";
+      const msg = !q && kind === "unread" ? "Semua pesan sudah dibaca."
+        : !q && kind === "fav" ? "Belum ada percakapan favorit."
+        : "Belum ada yang cocok.";
       setChildren(
         listBox,
         h(
@@ -369,7 +372,7 @@ export function viewHome(): void {
       return;
     }
     store.set(TOUR_KEYS.push, "1"); // pengguna baru: tur notifikasi tidak perlu lagi
-    tourOnce(TOUR_KEYS.home, HOME_TOUR);
+    tourOnce(TOUR_KEYS.home, document.querySelector(ADMIN_STEP.target!) ? [...HOME_TOUR, ADMIN_STEP] : HOME_TOUR);
   }
 
   /**
