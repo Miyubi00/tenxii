@@ -11,6 +11,9 @@ Website ringan (TypeScript + Vite, tanpa framework) dengan Supabase sebagai back
 6. **Ada info penting?** Admin bisa memasang **pengumuman** di halaman Pesan: sebagai popup yang muncul sekali sehari per siswa, atau banner yang selalu tampil. Contoh: "Web akan berakhir 19 Des 2027". Pengumuman bisa diberi tanggal berakhir atau ditampilkan tanpa batas waktu.
 7. **Admin ikut chat?** Admin yang diberi izin `can_anon_chat` lewat SQL bisa berpindah dari **Panel Admin** ke halaman **Pesan** dengan tombol switch di bagian atas. Ia bisa memilih siswa dan memulai percakapan; siswa melihat admin sebagai julukan anonim biasa dan bisa membalas. Siswa tidak bisa memulai chat ke admin, dan admin lain tanpa izin tetap hanya melihat Panel Admin.
 
+## Story gabungan (pesan ditandai)
+Di chat: ikon share > pilih pesan > **Tandai**. Ulangi di percakapan lain, lalu buka ikon penanda di halaman utama > **Buat gambar**. Database yang sudah berjalan cukup menjalankan `supabase/tandai-pesan.sql` sekali di SQL Editor.
+
 ## Setup (±10 menit)
 
 ### 1. Supabase

@@ -7,7 +7,7 @@ import { maybeAskPush } from "../push";
 import { setRealtimeHandler } from "../realtime";
 import { openShareSheet } from "../share";
 import { state, store, views } from "../state";
-import { TOUR_KEYS, isTourOpen, startTour, tourOnce, type TourStep } from "../tour";
+import { TOUR_KEYS, isTourOpen, tourOnce, type TourStep } from "../tour";
 import type { ConvKind, Message, ReactKind, ReactionRow, ReplyRef, Thread } from "../types";
 
 /** Tur singkat saat pertama kali membuka chat; isi kolom balas menyesuaikan jenis percakapan. */
@@ -81,7 +81,7 @@ const SELECT_TOUR: TourStep[] = [
     icon: "share",
     target: ".selbar",
     title: "Terus buat gambar",
-    body: "Tekan Buat gambar. Semua pesan yang kamu pilih jadi satu gambar; kalau banyak, ukurannya otomatis dikecilkan. Di pratinjau, pilih tema Sticker, Catatan, atau Komik, lalu centang Tanpa nama atau Tanpa kelas kalau perlu.",
+    body: "Mau gabung dengan obrolan lain? Tekan Tandai, lalu buka ikon penanda di halaman utama. Tekan Buat gambar. Semua pesan yang kamu pilih jadi satu gambar; kalau banyak, ukurannya otomatis dikecilkan. Di pratinjau, pilih tema Sticker, Catatan, atau Komik, lalu centang Tanpa nama atau Tanpa kelas kalau perlu.",
   },
   {
     icon: "send",
@@ -320,17 +320,38 @@ export async function viewChat(convId: string): Promise<void> {
       openShareSheet({ title: meta.title, kind: meta.kind, messages: chosen, className: cfg.CLASS_NAME ?? "Kelas" });
     },
   });
+  const markBtn = btn("Tandai", {
+    cls: "ghost small",
+    icon: "bookmark",
+    title: "Simpan ke menu Ditandai, untuk digabung dengan obrolan lain",
+    onclick: () => void markPicked(),
+  });
+  async function markPicked(): Promise<void> {
+    if (!picked.size) return;
+    markBtn.disabled = true;
+    try {
+      const r = await call<{ added: number; total: number }>("app_mark", { p_conv: convId, p_ids: [...picked] });
+      toast(r.added ? `${r.added} pesan ditandai (total ${r.total})` : "Pesan itu sudah ditandai", "good");
+      exitSelect();
+    } catch (e) {
+      toast(errMsg(e), "bad");
+      updateBar();
+    }
+  }
   const selbar = h(
     "div",
     { class: "selbar hidden", role: "region", "aria-label": "Pilih pesan untuk story" },
     h(
       "div",
-      { class: "sel-text" },
+      { class: "sel-head" },
       selInfo,
-      h("button", { class: "linkbtn", type: "button", onclick: () => startTour(SELECT_TOUR) }, "Panduan"),
+      h(
+        "button",
+        { class: "iconbtn sel-x", type: "button", "aria-label": "Batal memilih pesan", title: "Batal memilih pesan", onclick: () => exitSelect() },
+        icon("x"),
+      ),
     ),
-    btn("Batal", { cls: "ghost small", onclick: () => exitSelect() }),
-    makeBtn,
+    h("div", { class: "sel-acts" }, markBtn, makeBtn),
   );
   const newLabel = h("span", null, "Pesan baru");
   const newBtn = h(
@@ -754,6 +775,7 @@ export async function viewChat(convId: string): Promise<void> {
   function updateBar(): void {
     selInfo.textContent = picked.size ? `${picked.size} dipilih` : "Pilih pesan";
     makeBtn.disabled = picked.size === 0;
+    markBtn.disabled = picked.size === 0;
   }
   function toggle(id: number): void {
     if (picked.has(id)) picked.delete(id);

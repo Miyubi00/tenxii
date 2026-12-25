@@ -32,6 +32,7 @@ export const ERR: Record<string, string> = {
   TERLALU_BANYAK: "Maksimal 100 nama sekali tambah.",
   SISWA_TIDAK_ADA: "Siswa tidak ditemukan.",
   PESAN_TIDAK_ADA: "Pesan tidak ditemukan.",
+  TANDAAN_PENUH: "Maksimal 100 pesan ditandai. Hapus sebagian dulu di menu Ditandai.",
   PUSH_ENDPOINT_TIDAK_VALID: "Browser ini tidak memberi alamat notifikasi yang valid.",
   PUSH_KUNCI_TIDAK_VALID: "Kunci notifikasi tidak valid. Coba ulangi lagi.",
   REAKSI_TIDAK_VALID: "Reaksi tidak valid.",

@@ -1,4 +1,5 @@
-import { call, errMsg } from "../api";
+import { openMarks } from "../marks";
+import { cfg, call, errMsg } from "../api";
 import { avatar, btn, emptyState, h, mount, openSheet, poll, setChildren, sheetHead, skeletonList, stopPoll, timeAgo, toast, type Poller } from "../dom";
 import { clearDraft, loadDraft, saveDraft } from "../draft";
 import { icon } from "../icons";
@@ -91,6 +92,17 @@ export function viewHome(): void {
   const listBox = h("div");
   const tabInbox = h("button", { class: "tab", type: "button", onclick: () => setTab("inbox") }, icon("chat"), h("span", null, "Pesan"));
   const tabNew = h("button", { class: "tab", type: "button", onclick: () => setTab("new") }, icon("send"), h("span", null, "Kirim Baru"));
+  const marksBtn = h(
+    "button",
+    {
+      class: "iconbtn",
+      type: "button",
+      "aria-label": "Pesan ditandai",
+      title: "Pesan ditandai",
+      onclick: () => void openMarks(cfg.CLASS_NAME ?? "Kelas"),
+    },
+    icon("bookmark"),
+  );
   const bellDot = h("span", { class: "bell-dot hidden", "aria-hidden": "true" });
   const bellBtn = h(
     "button",
@@ -151,7 +163,7 @@ export function viewHome(): void {
   });
 
   const adminBtn = canUseAdminChat(me) ? viewSwitch("shield", "Buka Panel Admin", () => views.admin()) : null;
-  const bar = topbar("Halo, " + (me.name.split(" ")[0] ?? me.name), bellBtn, adminBtn);
+  const bar = topbar("Halo, " + (me.name.split(" ")[0] ?? me.name), marksBtn, bellBtn, adminBtn);
   bar.dataset.tour = "home-top";
   const noticeSlot = h("div", { class: "notice-slot" });
   const tabs = h("div", { class: "tabs", "data-tour": "home-tabs" }, tabInbox, tabNew);

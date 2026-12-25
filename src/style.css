@@ -428,16 +428,20 @@ h1,h2,h3{font-weight:800;line-height:1.15}
 
 /* ---------- mode pilih pesan ---------- */
 .linkbtn{font-weight:700;font-size:inherit;color:var(--blue);text-decoration:underline;text-underline-offset:2px;padding:2px 0}
-.selbar{display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:8px 10px;margin:6px 0 calc(10px + env(safe-area-inset-bottom));padding:10px 12px;background:#fff;border:3px solid var(--ink);border-radius:18px;box-shadow:var(--shadow)}
-.selbar .btn{width:100%}
-.sel-text{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0;line-height:1.25}
-.sel-info{font-size:var(--t-sm)}
-.sel-text .linkbtn{font-size:var(--t-xs)}
+.selbar{display:flex;flex-direction:column;gap:8px;margin:6px 0 calc(10px + env(safe-area-inset-bottom));padding:6px 8px 10px 14px;background:#fff;border:3px solid var(--ink);border-radius:18px;box-shadow:var(--shadow)}
+.sel-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;line-height:1.25}
+.sel-info{font-size:var(--t-sm);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sel-x{flex:none;width:34px;height:34px;margin-right:-2px}
+.sel-x .ic{width:20px;height:20px}
+.sel-acts{display:flex;gap:8px}
+.sel-acts .btn{white-space:nowrap}
+.sel-acts .btn.pink{flex:1}
 @media (min-width:480px){
-  .selbar{display:flex;gap:8px}
-  .selbar .btn{width:auto}
-  .sel-text{flex:1}
-  .sel-text .linkbtn{margin-left:auto}
+  .selbar{flex-direction:row;align-items:center;gap:10px;padding:10px 12px}
+  .sel-head{flex:1}
+  .sel-acts{flex:none}
+  .sel-acts .btn{width:auto}
+  .sel-acts .btn.pink{flex:none}
 }
 .selecting .msgs{padding-inline:30px}
 .selecting .bubble{position:relative;cursor:pointer;transition:opacity .12s}
@@ -969,3 +973,16 @@ h1,h2,h3{font-weight:800;line-height:1.15}
 }
 .ny-bunting.swing .ny-flag{animation:ny-swing 1.6s ease-in-out both}
 @keyframes ny-swing{20%{transform:rotate(14deg)}45%{transform:rotate(-9deg)}70%{transform:rotate(4deg)}}
+/* Menu pesan ditandai */
+.marks-list{max-height:52dvh;overflow-y:auto;overscroll-behavior:contain;margin:0 -4px 12px;padding:0 4px}
+.marks-room{margin:12px 0 6px;font-size:var(--t-sm);font-weight:800;overflow-wrap:anywhere}
+.marks-room:first-child{margin-top:0}
+.mark-row{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.mark-pick{flex:1;min-width:0;display:flex;align-items:flex-start;gap:10px;padding:10px 12px;text-align:left;font:inherit;color:var(--ink);background:#fff;border:2px solid var(--line);border-radius:14px;cursor:pointer}
+.mark-pick[aria-pressed="true"]{border-color:var(--ink);background:#fff3c4}
+.mark-box{flex:none;display:grid;place-items:center;width:22px;height:22px;border:2px solid var(--ink);border-radius:7px;background:#fff}
+.mark-box .ic{width:14px;height:14px;stroke-width:3.5;visibility:hidden}
+.mark-pick[aria-pressed="true"] .mark-box .ic{visibility:visible}
+.mark-tx{min-width:0;display:flex;flex-direction:column;overflow-wrap:anywhere}
+.mark-tx span{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.mark-tx small{font-size:var(--t-xs);color:var(--soft);font-weight:700}
