@@ -8,5 +8,10 @@ window.APP_CONFIG = {
   // Nomor edisi data. Setiap kali database di-reset, ganti nomor ini (mis. "2", "2026-12-25-a").
   // Perangkat yang membuka web dengan nomor baru otomatis menghapus login, panduan, draf, dll. di perangkatnya, sekali saja.
   // Kosongkan ("") untuk mematikan.
-  DATA_EPOCH: "1"
+  DATA_EPOCH: "1",
+  // Animasi Tahun Baru: waktu lokal perangkat kapan pertunjukan mulai (mis. "2027-01-01T23:00").
+  // Kosongkan ("") untuk mematikan. NEW_YEAR_HOURS = berapa jam setelahnya masih dianggap aktif.
+  // Pratinjau kapan saja: tambahkan ?ny=1 di URL halaman Pesan.
+  NEW_YEAR_AT: "2026-12-31T23:00",
+  NEW_YEAR_HOURS: 25
 };
