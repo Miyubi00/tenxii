@@ -56,7 +56,14 @@ function openAccount(): void {
   const m = openSheet({ label: "Akun saya" });
   m.card.append(
     sheetHead({ title: me.name, subtitle: "Akun yang sedang dipakai", lead: avatar(me.name), onClose: () => m.close() }),
-    btn("Keluar", { cls: "block av-out", icon: "logout", onclick: () => void confirmLogout() }),
+    btn("Keluar", {
+      cls: "block av-out",
+      icon: "logout",
+      onclick: () => {
+        m.close(); // tutup panel akun dulu, baru konfirmasi
+        void confirmLogout();
+      },
+    }),
   );
 }
 
